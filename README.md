@@ -1,6 +1,6 @@
 # CorpGate
 
-A local masking proxy (`127.0.0.1:8767`) that lets AI coding agents read real `.env` files, internal URLs, and credentials without sending stored secret values to cloud model providers.
+A local encrypted Vault and reversible masking proxy (`127.0.0.1:8767`) for AI coding agents — store your credentials, tokens, and internal URLs in the local Vault (with auto-detection as a safety net), mask them before requests leave your machine, and restore the real values in streamed replies and tool calls.
 
 [![npm version](https://img.shields.io/npm/v/corp-gate.svg)](https://www.npmjs.com/package/corp-gate)
 [![CI](https://github.com/damix96/corp-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/damix96/corp-gate/actions/workflows/ci.yml)
@@ -9,7 +9,7 @@ A local masking proxy (`127.0.0.1:8767`) that lets AI coding agents read real `.
 
 ![CorpGate round-trip masking: local tool output containing an internal URL and API token is replaced with $${<API_URL>} and $${<API_TOKEN>} before crossing the network to the model provider, then restored to the real values when the model replies or emits tool calls.](docs/assets/corpgate-round-trip.svg)
 
-CorpGate sits between CLI or IDE agents (Claude Code, Codex CLI, OpenCode, Cursor, and other OpenAI, Anthropic, or Gemini clients) and your existing `BASE_URL` upstream, such as corporate LiteLLM, Azure OpenAI, Bedrock/Vertex gateways, internal AI proxies, or a direct provider API key.
+CorpGate sits between CLI or IDE agents (Claude Code, Codex CLI, OpenCode, Cursor, and any OpenAI, Anthropic, or Gemini client) and your existing `BASE_URL` upstream — corporate LiteLLM, Azure OpenAI, Bedrock/Vertex gateways, internal AI proxies, or direct provider APIs — with no TLS MITM root CA, native Windows/macOS/Linux encrypted Vault storage, and zero telemetry.
 
 ## Quick start
 
@@ -67,7 +67,8 @@ If an AI client stops replying after setup or reboot, follow [docs/recovery.md](
 |---|---|---|
 | System `HTTPS_PROXY` / TLS MITM | Requires installing a local root CA across OS, Node, and Python runtimes; trips EDR alerts and certificate pinning | Uses plain loopback HTTP via the client's `BASE_URL` setting and opens standard outbound HTTPS using the host CA store |
 | Destructive redaction (`***`, `[REDACTED]`) | Breaks URL parsers, JSON payloads, and shell commands that the model generates | Emits deterministic `$${<NAME>}` tokens (`[A-Z0-9_]+`) that keep syntax valid and preserve prompt-cache prefixes across credential rotations |
-| Manual `.env` scrubbing or pasting secrets in chat | Slows debugging and leaves credentials in cloud prompt logs | Auto-detects common secret formats on the wire and adds an MCP local browser form so humans enter new secrets directly into the Vault |
+| Manual `.env` scrubbing or pasting secrets in chat | Slows debugging and leaves credentials in cloud prompt logs | Stores secrets in an OS-encrypted local Vault (with an MCP local browser form outside chat history) and adds regex auto-detection as a safety net |
+| CLI secret runners & agent hooks (`PreToolUse` / wrappers) | Force every command through a wrapper or block `.env` reads entirely; hook APIs are client-specific and do not cover arbitrary SDK or IDE traffic | Operates transparently at the HTTP `BASE_URL` layer across OpenAI, Anthropic, and Gemini clients, restoring real values in streamed responses and tool calls |
 
 When not to use CorpGate:
 
