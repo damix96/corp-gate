@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="592" viewBox="0 0 1200 592" role="img" aria-labelledby="title desc">
+  <title id="title">CorpGate: secret values are replaced on the way to the model and restored on the way back</title>
+  <desc id="desc">Four stages showing the local-to-network boundary. 1, tool output on your machine contains API_URL=https://api.corp.internal and API_TOKEN=tk_9f2c71e0. CorpGate replaces stored values. 2, sent to the model provider across the network: API_URL=$${&lt;API_URL&gt;} and API_TOKEN=$${&lt;API_TOKEN&gt;}. 3, the model replies across the network with curl -s $${&lt;API_URL&gt;}/health. CorpGate restores real values. 4, your client runs curl -s https://api.corp.internal/health locally.</desc>
+
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .fg { fill: #ece8e1; }
+      .muted { fill: #9aa3ad; }
+      .accent { fill: #e9b44c; }
+    </style>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1199" height="591" rx="20" fill="#0e1115" stroke="#262c34"/>
+
+  <g id="title-block">
+    <text x="64" y="70" class="mono muted" font-size="18" letter-spacing="1">LOCAL MASKING PROXY FOR AI CODING AGENTS / 127.0.0.1:8767</text>
+    <text x="64" y="130" class="sans fg" font-size="60" font-weight="700">CorpGate</text>
+    <text x="64" y="172" class="sans" font-size="24" fill="#c9c4bb">The model provider gets placeholders. Your local tools get the real values back.</text>
+  </g>
+
+  <g id="row-tool-output">
+    <rect x="64" y="208" width="1072" height="68" rx="10" fill="#151a20" stroke="#262c34"/>
+    <text x="88" y="236" class="sans fg" font-size="20" font-weight="600">1. Tool output</text>
+    <text x="88" y="262" class="sans muted" font-size="18">stays on your machine</text>
+    <text x="372" y="249" class="mono fg" font-size="21">API_URL=https://api.corp.internal  API_TOKEN=tk_9f2c71e0</text>
+  </g>
+
+  <g id="mask-step">
+    <path d="M 384 278 L 384 308" stroke="#e9b44c" stroke-width="2"/>
+    <path d="M 378 300 L 384 308 L 390 300" fill="none" stroke="#e9b44c" stroke-width="2"/>
+    <text x="404" y="299" class="mono accent" font-size="18">CorpGate replaces stored and auto-detected values</text>
+  </g>
+
+  <g id="row-provider-request">
+    <rect x="64" y="310" width="1072" height="68" rx="10" fill="#0e1115" stroke="#4a525c" stroke-dasharray="6 5"/>
+    <text x="88" y="338" class="sans fg" font-size="20" font-weight="600">2. Sent to provider</text>
+    <text x="88" y="364" class="sans muted" font-size="18">crosses the network</text>
+    <text x="372" y="351" class="mono fg" font-size="21">API_URL=<tspan class="accent">$${&lt;API_URL&gt;}</tspan>  API_TOKEN=<tspan class="accent">$${&lt;API_TOKEN&gt;}</tspan></text>
+  </g>
+
+  <g id="row-model-reply">
+    <rect x="64" y="394" width="1072" height="68" rx="10" fill="#0e1115" stroke="#4a525c" stroke-dasharray="6 5"/>
+    <text x="88" y="422" class="sans fg" font-size="20" font-weight="600">3. Model writes</text>
+    <text x="88" y="448" class="sans muted" font-size="18">crosses the network</text>
+    <text x="372" y="435" class="mono fg" font-size="21">curl -s <tspan class="accent">$${&lt;API_URL&gt;}</tspan>/health</text>
+  </g>
+
+  <g id="restore-step">
+    <path d="M 384 464 L 384 494" stroke="#e9b44c" stroke-width="2"/>
+    <path d="M 378 486 L 384 494 L 390 486" fill="none" stroke="#e9b44c" stroke-width="2"/>
+    <text x="404" y="485" class="mono accent" font-size="18">CorpGate restores real values in replies, SSE, and tool calls</text>
+  </g>
+
+  <g id="row-client-runs">
+    <rect x="64" y="496" width="1072" height="68" rx="10" fill="#151a20" stroke="#262c34"/>
+    <text x="88" y="524" class="sans fg" font-size="20" font-weight="600">4. Client runs</text>
+    <text x="88" y="550" class="sans muted" font-size="18">stays on your machine</text>
+    <text x="372" y="537" class="mono fg" font-size="21">curl -s https://api.corp.internal/health</text>
+  </g>
+</svg>
