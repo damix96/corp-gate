@@ -10,13 +10,15 @@ import { WindowsLaunchMode, WindowsLaunchModeStore } from './launch-mode.js';
 export class WindowsTask {
   constructor(private settings: RuntimeSettings, private run: CommandRunner = SystemCommands.run, private env: NodeJS.ProcessEnv = process.env, private mode?: WindowsLaunchMode) {}
   public name = (login = false): string => 'CorpGate-' + (login ? 'Autostart-' : 'Start-') + createHash('sha256').update(this.settings.dataDir + '|' + this.settings.port).digest('hex').slice(0, 16);
-  public definition = (login = false, mode = this.resolveMode(), user = this.user()): string => { const exec = this.exec(mode); return this.buildXml(login, exec.command, exec.args, user); };
+  public definition = (login = false, mode = this.resolveMode(), user = this.user(), shell = HostCommand.shell(this.settings)): string => { const exec = this.exec(mode, shell); return this.buildXml(login, exec.command, exec.args, user); };
   public install = (login = false): boolean => {
-    const definition = this.definition(login);
+    const user = this.user();
+    const definition = this.definition(login, this.resolveMode(), user);
     const schtasks = SystemCommands.system32('schtasks.exe', this.env);
     const existing = this.run(schtasks, ['/Query', '/TN', this.name(login), '/XML']);
     if (existing.ok && this.matches(existing.output, definition)) return false;
     if (existing.ok && !existing.output.includes('CorpGate user-session launch')) throw new Error('The task name is already used by another application. No task was changed.');
+    if (existing.ok && !this.knownDefinitions(login, user).some(known => this.matches(existing.output, known))) throw new Error('The saved task was changed outside CorpGate; it was not overwritten.');
     const directory = mkdtempSync(path.join(os.tmpdir(), 'corpgate-task-'));
     const file = path.join(directory, 'task.xml');
     try {
@@ -34,18 +36,19 @@ export class WindowsTask {
     if (!task.ok) return false;
     if (!task.output.includes('CorpGate user-session launch')) throw new Error('The saved task was changed outside CorpGate; it was not removed.');
     const user = this.user();
-    if (!WindowsLaunchModeStore.modes.some(mode => this.matches(task.output, this.definition(login, mode, user)))) throw new Error('The saved task was changed outside CorpGate; it was not removed.');
+    if (!this.knownDefinitions(login, user).some(known => this.matches(task.output, known))) throw new Error('The saved task was changed outside CorpGate; it was not removed.');
     SystemCommands.require(this.run, schtasks, ['/Delete', '/TN', this.name(login), '/F'], 'Task Scheduler could not remove the CorpGate registration.');
     return true;
   };
   private resolveMode = (): WindowsLaunchMode => this.mode ?? new WindowsLaunchModeStore(this.settings.dataDir).read();
-  private exec = (mode: WindowsLaunchMode): { command: string; args: string } => {
+  private knownDefinitions = (login: boolean, user: string): string[] => WindowsLaunchModeStore.modes.flatMap(mode => HostCommand.shells(this.settings).map(shell => this.definition(login, mode, user, shell)));
+  private exec = (mode: WindowsLaunchMode, shell = HostCommand.shell(this.settings)): { command: string; args: string } => {
     const cmd = SystemCommands.system32('cmd.exe', this.env);
-    if (mode === 'headless') return { command: SystemCommands.system32('conhost.exe', this.env), args: '--headless ' + SystemCommands.quote(cmd) + ' ' + this.cmdArgs() };
-    if (mode === 'minimized') return { command: cmd, args: '/d /s /c "start "" /min ' + SystemCommands.quote(cmd) + ' ' + this.cmdArgs() + '"' };
-    return { command: cmd, args: this.cmdArgs() };
+    if (mode === 'headless') return { command: SystemCommands.system32('conhost.exe', this.env), args: '--headless ' + SystemCommands.quote(cmd) + ' ' + this.cmdArgs(shell) };
+    if (mode === 'minimized') return { command: cmd, args: '/d /s /c "start "" /min ' + SystemCommands.quote(cmd) + ' ' + this.cmdArgs(shell) + '"' };
+    return { command: cmd, args: this.cmdArgs(shell) };
   };
-  private cmdArgs = (): string => '/d /s /c "' + HostCommand.shell(this.settings) + '"';
+  private cmdArgs = (shell = HostCommand.shell(this.settings)): string => '/d /s /c "' + shell + '"';
   private buildXml = (login: boolean, command: string, args: string, user = this.user()): string => {
     const xml = HostCommand.xml;
     return '<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><RegistrationInfo><Description>CorpGate user-session launch</Description></RegistrationInfo><Triggers>' + (login ? '<LogonTrigger><Enabled>true</Enabled><UserId>' + xml(user) + '</UserId></LogonTrigger>' : '') + '</Triggers><Principals><Principal id="User"><UserId>' + xml(user) + '</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Enabled>true</Enabled></Settings><Actions Context="User"><Exec><Command>' + xml(command) + '</Command><Arguments>' + xml(args) + '</Arguments></Exec></Actions></Task>';

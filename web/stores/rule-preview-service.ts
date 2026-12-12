@@ -6,6 +6,7 @@ interface PreviewRunState {
   pattern: string;
   type: string;
   label_template: string | null;
+  case_sensitive?: boolean;
   anyIp?: boolean;
   snapshot: string;
   revision?: number;
@@ -42,7 +43,7 @@ export class RulePreviewService {
   private abortController: AbortController | null = null;
   private debounceTimer?: ReturnType<typeof setTimeout>;
   private state: PreviewRunState | null = null;
-  private lastInput: { pattern: string; type: string; label_template: string | null; anyIp?: boolean } | null = null;
+  private lastInput: { pattern: string; type: string; label_template: string | null; case_sensitive?: boolean; anyIp?: boolean } | null = null;
   private listeners = new Set<() => void>();
   private snapshot: PreviewSnapshot;
 
@@ -94,7 +95,7 @@ export class RulePreviewService {
     this.emit();
   };
 
-  public schedule = (input: { pattern: string; type: string; label_template: string | null; anyIp?: boolean }): void => {
+  public schedule = (input: { pattern: string; type: string; label_template: string | null; case_sensitive?: boolean; anyIp?: boolean }): void => {
     this.revision++;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     if (this.abortController) { this.abortController.abort(); this.abortController = null; }
@@ -146,12 +147,13 @@ export class RulePreviewService {
     if (this.abortController) { this.abortController.abort(); this.abortController = null; }
   };
 
-  private runLoop = async (input: { pattern: string; type: string; label_template: string | null; anyIp?: boolean }, revId: number): Promise<void> => {
+  private runLoop = async (input: { pattern: string; type: string; label_template: string | null; case_sensitive?: boolean; anyIp?: boolean }, revId: number): Promise<void> => {
     if (!this.state) {
       this.state = {
         pattern: input.pattern,
         type: input.type,
         label_template: input.label_template,
+        case_sensitive: input.case_sensitive,
         anyIp: input.anyIp,
         snapshot: new Date().toISOString(),
         offset: 0,
@@ -179,6 +181,7 @@ export class RulePreviewService {
           pattern: state.pattern,
           type: state.type,
           label_template: state.label_template,
+          case_sensitive: Boolean(state.case_sensitive),
           anyIp: Boolean(state.anyIp),
           snapshot: state.snapshot,
           offset: state.offset,

@@ -40,6 +40,7 @@ export interface PatternRecord {
   type: string;
   label_template?: string | null;
   token_template?: string;
+  case_sensitive?: number | boolean;
   enabled: boolean | number;
 }
 

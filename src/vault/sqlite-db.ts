@@ -43,6 +43,7 @@ export class VaultDatabase {
     this.manualBindings = new ManualBindings(this.db, this.aliases);
     this.archivedRepresentations = new ArchivedRepresentations(this.db, this.aliases);
     if (!this.db.prepare('PRAGMA table_info(patterns)').all().some(row => row.name === 'label_template')) this.db.exec('ALTER TABLE patterns ADD COLUMN label_template TEXT;');
+    if (!this.db.prepare('PRAGMA table_info(patterns)').all().some(row => row.name === 'case_sensitive')) this.db.exec('ALTER TABLE patterns ADD COLUMN case_sensitive INTEGER NOT NULL DEFAULT 0;');
     if (!this.db.prepare('PRAGMA table_info(auto_secrets)').all().some(row => row.name === 'expires_at')) this.db.exec('ALTER TABLE auto_secrets ADD COLUMN expires_at TEXT;');
   }
 
@@ -73,6 +74,7 @@ export class VaultDatabase {
         name TEXT,
         pattern TEXT,
         type TEXT,
+        case_sensitive INTEGER NOT NULL DEFAULT 0,
         enabled INTEGER,
         created_at TEXT
       );
@@ -100,6 +102,7 @@ export class VaultDatabase {
         target_url TEXT
       );
       CREATE INDEX IF NOT EXISTS transactions_session_time ON transactions(session_id, timestamp);
+      CREATE INDEX IF NOT EXISTS transactions_session_url ON transactions (session_id, url);
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT
@@ -174,8 +177,8 @@ export class VaultDatabase {
 
   public upsertPattern = (row: PatternRow): void => {
     this.db.prepare(
-      'INSERT OR REPLACE INTO patterns (id, name, pattern, type, enabled, created_at, label_template) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(row.id, row.name, row.pattern, row.type, row.enabled, row.created_at, row.label_template ?? null);
+      'INSERT OR REPLACE INTO patterns (id, name, pattern, type, enabled, created_at, label_template, case_sensitive) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(row.id, row.name, row.pattern, row.type, row.enabled, row.created_at, row.label_template ?? null, row.case_sensitive ? 1 : 0);
     this.patternsVersion++;
   };
 

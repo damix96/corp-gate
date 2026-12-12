@@ -10,8 +10,7 @@ export class AnthropicStream implements StreamAdapter {
     if (body.type === 'content_block_delta') {
       const field = body.delta?.type === 'input_json_delta' ? 'partial_json' : (body.delta?.type === 'text_delta' ? 'text' : (body.delta?.type === 'thinking_delta' ? 'thinking' : null));
       if (field) {
-        const template = structuredClone(body);
-        const emit = (value: string): void => context.write(event, { ...template, delta: { ...template.delta, [field]: value } });
+        const emit = (value: string): void => context.write(event, { ...body, delta: { ...body.delta, [field]: value } });
         if (field === 'partial_json') context.arguments(prefix + field, body.delta[field] || '', emit);
         else context.text(prefix + field, body.delta[field] || '', emit);
         return;

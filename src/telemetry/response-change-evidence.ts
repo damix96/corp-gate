@@ -38,18 +38,25 @@ export class ResponseChangeEvidence {
   private keys: Map<string, string | undefined>;
   private ordinal = 0;
   private captures: Array<{ before: string; after: string; matches: RestorationMatch[]; source: RestorationSource; fieldId: string }> = [];
+  private collectedCount = 0;
+  private cachedItems: ResponseChange[] = [];
+  private cachedGeneration?: number;
   private bytes = 0;
   private state: ResponseChanges = { version: 1, status: 'pending', stage: 'restoration', postHookModified: false, items: [] };
 
-  constructor(replacements: Array<{ from: string; to: string; key?: string }>, private project: (text: string) => EvidenceTextProjection = text => ({ text, ranges: [] })) {
+  constructor(replacements: Array<{ from: string; to: string; key?: string }>, private project: ((text: string) => EvidenceTextProjection) & { generation?: () => number } = text => ({ text, ranges: [] }), private getGeneration?: () => number) {
     this.values = new Map(replacements.map(({ from, to }) => [from, to]));
     this.keys = new Map(replacements.map(({ from, key }) => [from, key]));
   }
 
   public snapshot = (): ResponseChanges => {
-    const items: ResponseChange[] = [];
-    for (const capture of this.captures) this.collect(capture.before, capture.after, capture.matches, capture.source, capture.fieldId, items);
-    return { ...this.state, items };
+    const generation = this.getGeneration?.() ?? this.project.generation?.();
+    if (generation !== this.cachedGeneration) { this.collectedCount = 0; this.cachedItems = []; this.cachedGeneration = generation; }
+    while (this.collectedCount < this.captures.length) {
+      const capture = this.captures[this.collectedCount++];
+      this.collect(capture.before, capture.after, capture.matches, capture.source, capture.fieldId, this.cachedItems);
+    }
+    return { ...this.state, items: [...this.cachedItems] };
   };
   public retainedBytes = (): number => this.bytes;
   public original = (): ResponseChanges => {

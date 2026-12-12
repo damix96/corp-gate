@@ -73,6 +73,7 @@ export class RulesStore {
           found.pattern !== this.editingBaseline.pattern ||
           found.name !== this.editingBaseline.name ||
           (found.label_template ?? null) !== (this.editingBaseline.label_template ?? null) ||
+          Boolean(found.case_sensitive) !== Boolean(this.editingBaseline.case_sensitive) ||
           Number(found.enabled) !== Number(this.editingBaseline.enabled) ||
           found.type !== this.editingBaseline.type
         ) {
@@ -129,9 +130,9 @@ export class RulesStore {
     }
   };
 
-  public createPattern = async (payload: { name: string; pattern: string; type: string; label_template: string | null }): Promise<{ success: boolean; error?: string }> => {
+  public createPattern = async (payload: { name: string; pattern: string; type: string; label_template: string | null; case_sensitive?: number | boolean }): Promise<{ success: boolean; error?: string }> => {
     try {
-      const res = await apiClient.createPattern(payload);
+      const res = await apiClient.createPattern({ ...payload, case_sensitive: payload.case_sensitive ? 1 : 0 });
       if (res.pattern) this.patterns = [...this.patterns, res.pattern];
       this.clearDraft('');
       this.closeModal();
@@ -145,7 +146,7 @@ export class RulesStore {
 
   public updatePattern = async (
     id: string,
-    payload: { name: string; pattern: string; type: string; label_template: string | null; enabled: number | boolean; baseline: PatternRecord }
+    payload: { name: string; pattern: string; type: string; label_template: string | null; case_sensitive?: number | boolean; enabled: number | boolean; baseline: PatternRecord }
   ): Promise<{ success: boolean; error?: string }> => {
     try {
       const body = {
@@ -153,12 +154,14 @@ export class RulesStore {
         pattern: payload.pattern,
         type: payload.type,
         label_template: payload.label_template,
+        case_sensitive: payload.case_sensitive ? 1 : 0,
         enabled: payload.enabled ? 1 : 0,
         baseline: {
           name: payload.baseline.name,
           pattern: payload.baseline.pattern,
           type: payload.baseline.type,
           label_template: payload.baseline.label_template ?? null,
+          case_sensitive: payload.baseline.case_sensitive ? 1 : 0,
           enabled: payload.baseline.enabled ? 1 : 0,
         },
       };
@@ -243,7 +246,7 @@ export class RulesStore {
   public getDraft = (id: string) => this.drafts.get(id);
   public clearDraft = (id: string): void => { this.drafts.delete(id); };
 
-  public schedulePreview = (input: { pattern: string; type: string; label_template: string | null; anyIp?: boolean }): void => {
+  public schedulePreview = (input: { pattern: string; type: string; label_template: string | null; case_sensitive?: boolean; anyIp?: boolean }): void => {
     rulePreviewService.schedule(input);
   };
 

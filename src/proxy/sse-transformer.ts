@@ -2,6 +2,7 @@ import { createParser, EventSourceMessage } from 'eventsource-parser';
 import { VaultStore } from '../vault/store.js';
 import { PayloadCodec } from '../protocols/payload-codec.js';
 import { StreamBuffers } from '../protocols/stream-buffers.js';
+import { CompiledSlidingMatcher, SlidingStreamTransformer } from './sliding-buffer.js';
 import { StreamAdapter, StreamContext } from '../protocols/stream-context.js';
 import { ChatStream } from '../protocols/chat-stream.js';
 import { AnthropicStream } from '../protocols/anthropic-stream.js';
@@ -17,11 +18,12 @@ export class SseTransformer {
   private evidence?: ResponseChangeEvidence;
   private parser = createParser({ onEvent: event => this.handleEvent(event) });
 
-  constructor(vault: Pick<VaultStore, 'getInboundReplacements' | 'unmaskInboundText'>, windowSize: number, onValue: (text: string) => void, private adapters: StreamAdapter[] = [new ChatStream(), new AnthropicStream(), new ResponsesStream(), new GeminiStream()], evidence?: ResponseChangeEvidence) {
+  constructor(vault: Pick<VaultStore, 'getInboundReplacements' | 'unmaskInboundText'> & { compiledSlidingMatcher?: CompiledSlidingMatcher }, windowSize: number, onValue: (text: string) => void, private adapters: StreamAdapter[] = [new ChatStream(), new AnthropicStream(), new ResponsesStream(), new GeminiStream()], evidence?: ResponseChangeEvidence) {
     this.evidence = evidence;
     const replacements = vault.getInboundReplacements();
     const inbound = new Map(replacements.map(({ from, to }) => [from, to]));
-    const snapshot = { getInboundReplacements: () => replacements, unmaskInboundText: (text: string) => text.replace(/\$\$\{<[A-Z0-9_]+>\}/g, alias => inbound.get(alias) ?? alias) };
+    const compiledSlidingMatcher = vault.compiledSlidingMatcher ?? SlidingStreamTransformer.compile(replacements);
+    const snapshot = { getInboundReplacements: () => replacements, unmaskInboundText: (text: string) => text.replace(/\$\$\{<[A-Z0-9_]+>\}/g, alias => inbound.get(alias) ?? alias), compiledSlidingMatcher };
     this.buffers = new StreamBuffers(snapshot, windowSize, onValue, evidence);
     const transform = (text: string): string => { onValue(text); return evidence ? evidence.restore(text, 'protocol-snapshot') : snapshot.unmaskInboundText(text); };
     const codec = new PayloadCodec();

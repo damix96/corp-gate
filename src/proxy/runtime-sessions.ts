@@ -11,6 +11,7 @@ interface RuntimeSession {
   bytes: number;
   projection?: RuntimeProjection;
   projectionBytes?: number;
+  protectionGen?: number;
 }
 
 export interface RuntimeProjection {
@@ -33,7 +34,7 @@ export class RuntimeSessions {
   private sourceRevision = 0;
   private bytes = 0;
 
-  constructor(private budget = RuntimeSessions.budgetBytes, private removed: (id: string, reason: string) => void = () => {}, private clock = () => new Date().toISOString(), private project: (record: TransactionRecord) => TransactionRecord = record => record) {}
+  constructor(private budget = RuntimeSessions.budgetBytes, private removed: (id: string, reason: string) => void = () => {}, private clock = () => new Date().toISOString(), private project: (record: TransactionRecord) => TransactionRecord = record => record, private getProtectionGeneration?: () => number) {}
 
   private freeze = <T>(value: T): T => {
     if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.values(value).forEach(this.freeze); Object.freeze(value); }
@@ -71,10 +72,13 @@ export class RuntimeSessions {
   };
 
   public refreshProtection = (): void => {
+    const currentGen = this.getProtectionGeneration?.();
     for (const session of this.sessions.values()) {
+      const projectionBytes = this.overhead(session);
+      if (currentGen !== undefined && session.protectionGen === currentGen && projectionBytes === session.projectionBytes) continue;
       const record = this.projected(session, session.original);
       const changed = record !== session.record && JSON.stringify(record) !== JSON.stringify(session.record);
-      const projectionBytes = this.overhead(session);
+      session.protectionGen = currentGen;
       if (!changed && projectionBytes === session.projectionBytes) continue;
       if (changed) { session.record = this.freeze(record); this.sourceRevision++; }
       this.measure(session, projectionBytes);
@@ -109,7 +113,9 @@ export class RuntimeSessions {
     session.projection = projection;
     this.sourceRevision++;
     session.original = this.freeze(structuredClone({ ...input, sessionId: id, state: 'active' as const }));
+    const gen = this.getProtectionGeneration?.();
     session.record = this.freeze(this.projected(session, session.original));
+    session.protectionGen = gen;
     this.sessions.set(id, session);
     this.touch(session);
     this.measure(session);
@@ -122,9 +128,11 @@ export class RuntimeSessions {
       update: record => {
         if (!current()) return false;
         session.original = this.freeze(structuredClone({ ...record, sessionId: id, state: 'active' as const }));
+        const gen = this.getProtectionGeneration?.();
         const projected = this.projected(session, session.original);
         if (JSON.stringify(projected.request.body) !== JSON.stringify(session.record.request.body) || projected.request.url !== session.record.request.url || projected.request.client !== session.record.request.client) this.sourceRevision++;
         session.record = this.freeze(projected);
+        session.protectionGen = gen;
         this.touch(session);
         this.measure(session);
         this.evict();

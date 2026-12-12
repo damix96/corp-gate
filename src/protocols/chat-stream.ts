@@ -11,8 +11,7 @@ export class ChatStream implements StreamAdapter {
     let textOnly = body.choices.length > 0 && !body.usage;
     for (const choice of body.choices) {
       const prefix = 'chat:' + (choice.index ?? 0) + ':';
-      const template = structuredClone(body);
-      const emit = (delta: Payload): void => context.write(event, { ...template, choices: [{ index: choice.index ?? 0, delta, finish_reason: null }] });
+      const emit = (delta: Payload): void => context.write(event, { ...body, choices: [{ index: choice.index ?? 0, delta, finish_reason: null }] });
       const delta = choice.delta;
       let choiceText = false;
       if (delta) {

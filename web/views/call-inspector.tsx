@@ -21,6 +21,8 @@ export const CallInspector = () => {
   const contentRef = useRef<HTMLDivElement>(null);
   const [cycle, setCycle] = useState<{ alias: string; index: number; total: number; target: HTMLElement | null } | null>(null);
   const aliases = useMemo(() => new SessionAliases(step || { timestamp: '' }), [step]);
+  const masked = useMemo(() => step ? SessionPayload.parse(step.maskedPrompt) : undefined, [step?.maskedPrompt]);
+  const used = useMemo(() => step ? aliases.used(masked) : [], [step, aliases, masked]);
   const mode = nav.mode === 'simple' ? 'changes' : overview.contentMode;
   useEffect(() => { setCycle(null); }, [step, overview.displayedSession, mode, nav.messageOrder]);
   if (!step) return <Card withBorder p="lg" w="100%"><Text role="status">{t(overview.loading ? 'sessionView.loading' : 'exchange.savedContentUnavailable')}</Text></Card>;
@@ -28,7 +30,6 @@ export const CallInspector = () => {
   const status = SessionPayload.object(step.response).status ?? step.status;
   const statusCode = Number(status);
   const identity = step.sessionId || overview.displayedSession || '—';
-  const masked = SessionPayload.parse(step.maskedPrompt);
   const handleCycle = (alias: string): boolean => {
     const container = contentRef.current;
     if (!container) return false;
@@ -63,13 +64,13 @@ export const CallInspector = () => {
       <Select size="xs" w={160} value={nav.messageOrder} allowDeselect={false} onChange={v => { if (v === 'newest' || v === 'oldest') navigationStore.setMessageOrder(v); }} data={[{ value: 'newest', label: t('exchange.orderNewest') }, { value: 'oldest', label: t('exchange.orderOldest') }]} aria-label={t('exchange.orderAria')} />
     </Group>
     <Stack gap="md" miw={0} inert={overview.loading ? true : undefined} opacity={overview.loading ? 0.5 : 1}>
-    <CallSecretsPanel entries={aliases.used(masked)} available={masked !== undefined && masked !== null} onCycle={handleCycle} activeCycle={cycle} />
+    <CallSecretsPanel entries={used} available={masked !== undefined && masked !== null} onCycle={handleCycle} activeCycle={cycle} />
     <ActiveOccurrenceContext.Provider value={cycle?.target ?? null}>
     <Stack ref={contentRef} miw={0} data-session-content>
     {mode === 'json' ? <Stack gap="xs">
       <Text size="xs" c="dimmed">{t('sessionView.technicalScope')}</Text>
       <SessionDump label={t('exchange.savedHttpRequest')} value={step.request} />
-      <SessionDump label={t('occurrences.sentRequest')} value={SessionPayload.parse(step.maskedPrompt)} />
+      <SessionDump label={t('occurrences.sentRequest')} value={masked} />
       <SessionDump label={t('exchange.savedHttpResponse')} value={step.response} />
     </Stack> : <SessionOccurrencesView step={step} aliases={aliases} full={mode === 'full'} newest={nav.messageOrder === 'newest'} />}
     </Stack>

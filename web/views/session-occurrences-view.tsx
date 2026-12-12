@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Badge, Code, Group, Paper, Stack, Text, Tooltip } from '@mantine/core';
 import { useLocale } from '../stores/locale-store.js';
 import type { SessionStep } from '../stores/types.js';
@@ -10,19 +11,20 @@ import { RestorationView } from './restoration-view.js';
 
 export const SessionOccurrencesView = ({ step, aliases, full, newest }: { step: SessionStep; aliases: SessionAliases; full: boolean; newest: boolean }) => {
   const { t } = useLocale();
-  const turns = SessionOccurrences.turns(step, aliases);
-  const maskedBody = SessionPayload.parse(step.maskedPrompt);
-  const responseBody = SessionPayload.responseBody(step.response);
-  const finalFields = SessionOccurrences.fields(responseBody, aliases, 'response');
-  const visibleFinal = visibleOccurrenceFields(finalFields, full);
+  const turns = useMemo(() => SessionOccurrences.turns(step, aliases), [step, aliases]);
+  const maskedBody = useMemo(() => SessionPayload.parse(step.maskedPrompt), [step.maskedPrompt]);
+  const responseBody = useMemo(() => SessionPayload.responseBody(step.response), [step.response]);
+  const finalFields = useMemo(() => SessionOccurrences.fields(responseBody, aliases, 'response'), [responseBody, aliases]);
+  const visibleFinal = useMemo(() => visibleOccurrenceFields(finalFields, full), [finalFields, full]);
   const pending = step.state === 'active' || step.responseChanges?.status === 'pending';
   const responseStatus = Number(SessionPayload.object(step.response).status ?? step.status ?? 0);
   const isHttpError = !pending && responseStatus >= 400;
-  const errorFields = isHttpError && !visibleFinal.length && responseBody != null ? visibleOccurrenceFields(finalFields, true) : [];
-  const safeResponse = responseBody != null ? SessionPayload.safe(responseBody) : undefined;
-  const evidence = SessionFragments.restorations(step.responseChanges?.version === 1 ? step.responseChanges.items || [] : []);
-  const restored = evidence.windows.reduce((sum, window) => sum + window.matches.length, 0);
-  const ordered = SessionOccurrences.ordered(turns, newest);
+  const errorFields = useMemo(() => isHttpError && !visibleFinal.length && responseBody != null ? visibleOccurrenceFields(finalFields, true) : [], [isHttpError, visibleFinal.length, responseBody, finalFields]);
+  const safeResponse = useMemo(() => responseBody != null ? SessionPayload.safe(responseBody) : undefined, [responseBody]);
+  const evidence = useMemo(() => SessionFragments.restorations(step.responseChanges?.version === 1 ? step.responseChanges.items || [] : []), [step.responseChanges]);
+  const restored = useMemo(() => evidence.windows.reduce((sum, window) => sum + window.matches.length, 0), [evidence]);
+  const ordered = useMemo(() => SessionOccurrences.ordered(turns, newest), [turns, newest]);
+  const safeMasked = useMemo(() => full && maskedBody != null ? SessionPayload.safe(maskedBody) : undefined, [full, maskedBody]);
   const count = (fields: ReturnType<typeof SessionOccurrences.fields>) => fields.reduce((sum, field) => sum + field.matches.length, 0);
   return <Stack gap="xl" miw={0}>
     {ordered.map(({ turn, sides }) => {
@@ -34,7 +36,7 @@ export const SessionOccurrencesView = ({ step, aliases, full, newest }: { step: 
           <Group gap="xs"><Text fw={700}>{t('occurrences.request')}{turn.index !== undefined ? ` ${turn.index}` : ''}</Text><Tooltip label={t('occurrences.count')}><Badge size="sm" variant="light" color="gray">{count(turn.request)}</Badge></Tooltip></Group>
           {turn.index === undefined && <Text size="xs" c="dimmed">{t('sessionView.noTurns')}</Text>}
           <OccurrenceLines fields={turn.request} secretsMap={aliases.entries} full={full} />
-          {full && !visibleRequest.length && maskedBody != null && <Paper withBorder radius="sm" p="sm" bg="dark.8" miw={0}><Code block fz="xs">{JSON.stringify(SessionPayload.safe(maskedBody), null, 2)}</Code></Paper>}
+          {full && !visibleRequest.length && safeMasked != null && <Paper withBorder radius="sm" p="sm" bg="dark.8" miw={0}><Code block fz="xs">{JSON.stringify(safeMasked, null, 2)}</Code></Paper>}
           {!count(turn.request) && (!full || maskedBody == null) && <Text size="sm" c="dimmed">{t(maskedBody == null ? 'exchange.notSaved' : 'occurrences.none')}</Text>}
         </Stack>
       </Paper> : <Paper key={side} withBorder p="md" miw={0} data-occurrence-side="response">

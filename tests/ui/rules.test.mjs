@@ -90,3 +90,25 @@ test('rules: detections grouped, aligned and promote to vault', async () => with
   await h.open('/dashboard#secrets');
   await h.page.locator('[data-secret-record="API_KEY_A"]').waitFor();
 }));
+
+test('rules: case_sensitive switch toggles preview and saves rule', async () => withHarness(async h => {
+  h.seedTransaction(tx('tx-cs', { messages: [{ role: 'user', content: 'Match UPPER_1234 and upper_5678' }] }));
+}, async h => {
+  await h.open('/dashboard#rules');
+  await h.page.getByRole('button', { name: /Добавить правило|Add rule/i }).click();
+  const dialog = h.page.getByRole('dialog');
+  await dialog.waitFor({ state: 'visible' });
+  await dialog.getByLabel(/Название|Name/i).first().fill('cs-ui-rule');
+  await dialog.locator('textarea').first().fill('UPPER_\\d+');
+  await dialog.getByText('UPPER_1234').first().waitFor();
+  await dialog.getByText('upper_5678').first().waitFor();
+  await dialog.getByText(/Case sensitive|Учитывать регистр/i).click();
+  await dialog.getByText('upper_5678').waitFor({ state: 'detached' });
+  await dialog.getByText('UPPER_1234').first().waitFor();
+  await dialog.getByRole('button', { name: /Создать правило|Create rule/i }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  const card = h.page.locator('.mantine-Card-root', { hasText: 'cs-ui-rule' });
+  await card.waitFor({ state: 'visible' });
+  await card.locator('.mantine-Accordion-control').click();
+  await card.getByText(/Case-sensitive|С учётом регистра/).waitFor({ state: 'visible' });
+}));

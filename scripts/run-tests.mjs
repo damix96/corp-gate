@@ -9,7 +9,7 @@ class RegressionRunner {
     'test-server', 'test-hooks', 'test-telemetry',
     'test-sqlite-patterns', 'test-gateway-regressions', 'test-protocols',
     'test-protocol-transport', 'test-protocol-streams',
-    'test-composite-replacements', 'test-admin-regressions', 'test-response-change-evidence', 'test-env-file-masking', 'test-vault-hardening', 'test-route-proxy', 'setup/test-init',
+    'test-composite-replacements', 'test-admin-regressions', 'test-response-change-evidence', 'test-env-file-masking', 'test-vault-hardening', 'test-hotpath-case-sensitive', 'test-route-proxy', 'setup/test-init',
   ];
 
   compileTests = () => {

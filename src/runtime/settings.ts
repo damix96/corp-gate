@@ -32,7 +32,7 @@ export class RuntimeSettings {
     this.databasePath = RuntimeSettings.canonicalPath(options.databasePath ?? (options.dataDir ? path.join(this.dataDir, 'vault.db') : process.env.CORPGATE_DB_PATH ?? path.join(this.dataDir, 'vault.db')));
     this.port = options.port ?? Number(process.env.CORPGATE_PORT ?? 8767);
     this.version = options.version ?? JSON.parse(readFileSync(path.join(this.packageRoot, 'package.json'), 'utf8')).version;
-    this.startupTimeoutMs = options.startupTimeoutMs ?? 15000;
+    this.startupTimeoutMs = options.startupTimeoutMs ?? 45000;
     if (!Number.isInteger(this.port) || this.port < 1 || this.port > 65535) throw new Error('Invalid CorpGate port');
     if (!Number.isFinite(this.startupTimeoutMs) || this.startupTimeoutMs < 100) throw new Error('Invalid startup timeout');
     if (!semver.valid(this.version)) throw new Error('Invalid CorpGate package version');

@@ -5,6 +5,8 @@ export type LogLevel = 'INFO' | 'WARN' | 'ERROR';
 
 export class RuntimeLogger {
   public readonly logPath: string;
+  private dirReady = false;
+  private currentBytes?: number;
 
   constructor(dataDirOrPath: string, private maxBytes = 2 * 1024 * 1024) {
     this.logPath = dataDirOrPath.endsWith('.log') ? dataDirOrPath : path.join(dataDirOrPath, 'corpgate.log');
@@ -16,20 +18,30 @@ export class RuntimeLogger {
 
   public log = (level: LogLevel, component: string, message: string, meta?: Record<string, unknown>): void => {
     try {
-      mkdirSync(path.dirname(this.logPath), { recursive: true });
+      if (!this.dirReady) { mkdirSync(path.dirname(this.logPath), { recursive: true }); this.dirReady = true; }
+      if (this.currentBytes === undefined) {
+        try { this.currentBytes = statSync(this.logPath).size; } catch { this.currentBytes = 0; }
+      }
       this.rotateIfNeeded();
       const cleanComponent = RuntimeLogger.sanitize(component);
       const cleanMessage = RuntimeLogger.sanitize(message);
       const suffix = meta && Object.keys(meta).length ? ' ' + RuntimeLogger.sanitize(RuntimeLogger.serialize(meta)) : '';
       const line = `[${new Date().toISOString()}] [${level}] [${cleanComponent}] ${cleanMessage}${suffix}\n`;
-      appendFileSync(this.logPath, line, 'utf8');
+      try {
+        appendFileSync(this.logPath, line, 'utf8');
+      } catch (err: any) {
+        if (err?.code !== 'ENOENT') throw err;
+        mkdirSync(path.dirname(this.logPath), { recursive: true });
+        this.dirReady = true;
+        this.currentBytes = 0;
+        appendFileSync(this.logPath, line, 'utf8');
+      }
+      this.currentBytes += Buffer.byteLength(line, 'utf8');
     } catch {}
   };
 
   private rotateIfNeeded = (): void => {
-    if (!existsSync(this.logPath)) return;
-    const size = statSync(this.logPath).size;
-    if (size < this.maxBytes) return;
+    if ((this.currentBytes ?? 0) < this.maxBytes) return;
     const backup = this.logPath + '.1';
     try {
       rmSync(backup, { force: true });
@@ -37,6 +49,7 @@ export class RuntimeLogger {
     } catch {
       try { writeFileSync(this.logPath, '', 'utf8'); } catch {}
     }
+    this.currentBytes = 0;
   };
 
   public static redact = (value: string): string => value.replace(/token=[a-f0-9]{64}/gi, 'token=[REDACTED]').replace(/ticket=[A-Za-z0-9_-]{16,}/g, 'ticket=[REDACTED]');

@@ -23,14 +23,12 @@ export class ResponsesStream implements StreamAdapter {
     const textField = this.textEvents.get(family);
     const key = prefix + family + ':' + (body.content_index ?? body.summary_index ?? 0);
     if (textField && body.type.endsWith('.delta') && typeof body.delta === 'string') {
-      const template = structuredClone(body);
-      context.text(key, body.delta, value => context.write(event, { ...template, delta: value }));
+      context.text(key, body.delta, value => context.write(event, { ...body, delta: value }));
       return;
     }
     const argumentsEvent = ['response.function_call_arguments', 'response.mcp_call_arguments'].includes(family);
     if (argumentsEvent && body.type.endsWith('.delta')) {
-      const template = structuredClone(body);
-      context.arguments(key, body.delta || '', value => context.write(event, { ...template, delta: value }));
+      context.arguments(key, body.delta || '', value => context.write(event, { ...body, delta: value }));
       return;
     }
     if (textField && body.type.endsWith('.done')) {

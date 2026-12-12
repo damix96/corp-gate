@@ -15,10 +15,11 @@ export class GeminiStream implements StreamAdapter {
       const prefix = 'gemini:' + (candidate.index ?? candidatePosition) + ':';
       for (const [partIndex, part] of (candidate.content?.parts || []).entries()) {
         const emit = (value: string, field: 'text' | 'code' | 'output'): void => {
-          const targetPart = structuredClone(part);
-          if (field === 'text') targetPart.text = value;
-          if (field === 'code') targetPart.executableCode.code = value;
-          if (field === 'output') targetPart.codeExecutionResult.output = value;
+          const targetPart = field === 'text'
+            ? { ...part, text: value }
+            : field === 'code'
+              ? { ...part, executableCode: { ...part.executableCode, code: value } }
+              : { ...part, codeExecutionResult: { ...part.codeExecutionResult, output: value } };
           const targetCandidate = { ...candidate, content: { ...candidate.content, parts: [targetPart] } };
           delete targetCandidate.finishReason;
           const target = { ...response, candidates: [targetCandidate] };

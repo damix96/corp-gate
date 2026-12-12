@@ -33,7 +33,8 @@ export class ProtectedResponseProjection {
     const { raw, ...semantic } = normalized;
     const safe = this.diagnostics.redact(semantic);
     if (pending && Array.isArray(safe.content)) safe.content = safe.content.map((block: any) => block?.type === 'text' && typeof block.text === 'string' ? { ...block, text: this.diagnostics.preview(block.text) } : block);
-    const protectedContent = JSON.stringify(safe) !== JSON.stringify(semantic) || raw !== undefined && JSON.stringify(this.diagnostics.redact(raw)) !== JSON.stringify(raw);
+    const rawProtected = raw !== undefined && (typeof raw === 'string' ? this.diagnostics.redact(raw) !== raw : JSON.stringify(this.diagnostics.redact(raw)) !== JSON.stringify(raw));
+    const protectedContent = JSON.stringify(safe) !== JSON.stringify(semantic) || rawProtected;
     return { body: protectedContent ? { ...safe, ...(raw !== undefined ? { raw: ProtectedResponseProjection.omitted } : {}) } : body, protected: protectedContent };
   };
 

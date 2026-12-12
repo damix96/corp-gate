@@ -14,6 +14,7 @@ export const RuleModal = () => {
   const [name, setName] = useState('');
   const [pattern, setPattern] = useState('');
   const [template, setTemplate] = useState('');
+  const [caseSensitive, setCaseSensitive] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
@@ -31,6 +32,7 @@ export const RuleModal = () => {
     let initName = '';
     let initPattern = '';
     let initTemplate = '';
+    let initCaseSensitive = false;
     let initEnabled = true;
     let initDirty = false;
 
@@ -38,12 +40,14 @@ export const RuleModal = () => {
       initName = draft.draft.name ?? editingPattern?.name ?? '';
       initPattern = draft.draft.pattern ?? editingPattern?.pattern ?? '';
       initTemplate = draft.draft.label_template ?? editingPattern?.label_template ?? (editingPattern?.type ? editingPattern.type.toUpperCase() : '');
+      initCaseSensitive = Boolean(draft.draft.case_sensitive ?? editingPattern?.case_sensitive ?? false);
       initEnabled = Boolean(draft.draft.enabled ?? editingPattern?.enabled ?? true);
       initDirty = true;
     } else if (editingPattern) {
       initName = editingPattern.name;
       initPattern = editingPattern.pattern || editingPattern.regex || '';
       initTemplate = editingPattern.label_template || (editingPattern.type ? editingPattern.type.toUpperCase() : '');
+      initCaseSensitive = Boolean(editingPattern.case_sensitive);
       initEnabled = Boolean(editingPattern.enabled);
       initDirty = false;
     }
@@ -51,35 +55,42 @@ export const RuleModal = () => {
     setName(initName);
     setPattern(initPattern);
     setTemplate(initTemplate);
+    setCaseSensitive(initCaseSensitive);
     setEnabled(initEnabled);
     setIsDirty(initDirty);
     setErrorBanner(null);
 
     if (initPattern.trim()) {
-      triggerPreview(initPattern, initTemplate);
+      triggerPreview(initPattern, initTemplate, initCaseSensitive);
     } else {
       rulesStore.resetPreview();
     }
   }, [modalOpened, editingPattern]);
 
-  const triggerPreview = (pat: string, tmpl: string) => {
+  const triggerPreview = (pat: string, tmpl: string, cs = caseSensitive) => {
     const rawType = parseRawType(tmpl);
     const label_template = tmpl.includes('$') ? tmpl : null;
-    rulesStore.schedulePreview({ pattern: pat, type: rawType, label_template, anyIp: editingPattern?.id === 'pat_any_ip' });
+    rulesStore.schedulePreview({ pattern: pat, type: rawType, label_template, case_sensitive: cs, anyIp: editingPattern?.id === 'pat_any_ip' });
   };
 
   const handlePatternChange = (val: string) => {
     setPattern(val);
     setErrorBanner(null);
     setIsDirty(true);
-    triggerPreview(val, template);
+    triggerPreview(val, template, caseSensitive);
   };
 
   const handleTemplateChange = (val: string) => {
     setTemplate(val);
     setErrorBanner(null);
     setIsDirty(true);
-    triggerPreview(pattern, val);
+    triggerPreview(pattern, val, caseSensitive);
+  };
+
+  const handleCaseSensitiveChange = (checked: boolean) => {
+    setCaseSensitive(checked);
+    setIsDirty(true);
+    if (pattern.trim()) triggerPreview(pattern, template, checked);
   };
 
   const restoreView = () => {
@@ -89,7 +100,7 @@ export const RuleModal = () => {
 
   const handleClose = () => {
     if (isDirty) {
-      rulesStore.setDraft(editingPattern?.id || '', editingPattern, { name, pattern, label_template: template, enabled });
+      rulesStore.setDraft(editingPattern?.id || '', editingPattern, { name, pattern, label_template: template, case_sensitive: caseSensitive ? 1 : 0, enabled });
     }
     rulesStore.closeModal();
     restoreView();
@@ -112,7 +123,7 @@ export const RuleModal = () => {
       return;
     }
     try {
-      new RegExp(pattern, 'gi');
+      new RegExp(pattern, caseSensitive ? 'g' : 'gi');
     } catch (err: unknown) {
       setErrorBanner(t('ruleEditor.invalidRegexPrefix', { error: (err as Error)?.message || String(err) }));
       return;
@@ -128,6 +139,7 @@ export const RuleModal = () => {
           pattern,
           type: rawType,
           label_template,
+          case_sensitive: caseSensitive ? 1 : 0,
           enabled,
           baseline: canonicalBaseline,
         });
@@ -138,7 +150,7 @@ export const RuleModal = () => {
           setErrorBanner(res.error || t('ruleEditor.changedNotice'));
         }
       } else {
-        const res = await rulesStore.createPattern({ name, pattern, type: rawType, label_template });
+        const res = await rulesStore.createPattern({ name, pattern, type: rawType, label_template, case_sensitive: caseSensitive ? 1 : 0 });
         if (res.success) {
           setIsDirty(false);
           restoreView();
@@ -188,11 +200,18 @@ export const RuleModal = () => {
               value={template}
               onChange={e => handleTemplateChange(e.currentTarget.value)}
             />
-            <Switch
-              label={t('ruleEditor.enabledLabel')}
-              checked={enabled}
-              onChange={e => { setEnabled(e.currentTarget.checked); setIsDirty(true); }}
-            />
+            <Group gap="lg">
+              <Switch
+                label={t('ruleEditor.enabledLabel')}
+                checked={enabled}
+                onChange={e => { setEnabled(e.currentTarget.checked); setIsDirty(true); }}
+              />
+              <Switch
+                label={t('ruleEditor.caseSensitiveLabel')}
+                checked={caseSensitive}
+                onChange={e => handleCaseSensitiveChange(e.currentTarget.checked)}
+              />
+            </Group>
             <Group justify="flex-end" gap="xs" mt="sm">
               <Button variant="subtle" onClick={handleResetAndClose}>{t('ruleEditor.resetAndClose')}</Button>
               <Button variant="filled" onClick={handleSave} loading={saving} disabled={isDeletedOnServer || isChangedOnServer}>

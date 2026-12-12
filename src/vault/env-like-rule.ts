@@ -12,7 +12,7 @@ export class EnvLikeRule {
   static install = (db: VaultDatabase): void => {
     if (db.getSetting('rule_env_like_installed', '') !== '1') {
       if (!db.getPatterns().some(rule => rule.id === EnvLikeRule.id)) {
-        db.upsertPattern({ id: EnvLikeRule.id, name: 'env-like', pattern: EnvLikeRule.pattern, type: 'env', label_template: EnvLikeRule.labelTemplate, enabled: 1, created_at: new Date().toISOString() });
+        db.upsertPattern({ id: EnvLikeRule.id, name: 'env-like', pattern: EnvLikeRule.pattern, type: 'env', label_template: EnvLikeRule.labelTemplate, case_sensitive: 1, enabled: 1, created_at: new Date().toISOString() });
       }
       db.setSetting('rule_env_like_installed', '1');
     }
@@ -20,6 +20,11 @@ export class EnvLikeRule {
       const existing = db.getPatterns().find(rule => rule.id === EnvLikeRule.id);
       if (existing?.label_template === 'AUTO_ENV_$1') db.upsertPattern({ ...existing, label_template: EnvLikeRule.labelTemplate });
       db.setSetting('rule_env_like_no_auto_v1', '1');
+    }
+    if (db.getSetting('rule_env_like_case_sensitive_v1', '') !== '1') {
+      const existing = db.getPatterns().find(rule => rule.id === EnvLikeRule.id);
+      if (existing && !existing.case_sensitive) db.upsertPattern({ ...existing, case_sensitive: 1 });
+      db.setSetting('rule_env_like_case_sensitive_v1', '1');
     }
   };
 

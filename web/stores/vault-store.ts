@@ -30,6 +30,8 @@ export class VaultStore {
   private listeners = new Set<() => void>();
   private pendingFetch = false;
   private fetchTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastVaultSignature = '';
+  private hasFetched = false;
   private snapshot: VaultSnapshot;
 
   constructor() {
@@ -74,7 +76,7 @@ export class VaultStore {
       const res = await apiClient.getVault();
       const nextManual = res.manualSecrets ?? res.manual ?? [];
       const nextAuto = res.autoSecrets ?? res.auto ?? [];
-      this.cleanupPending = Boolean(res.retention?.cleanupPending);
+      const nextCleanupPending = Boolean(res.retention?.cleanupPending);
       navigationStore.setGatewayStatus(true, nextManual.length + nextAuto.length);
       const hasSelection = typeof window !== 'undefined' && Boolean(window.getSelection()?.toString());
       const hasFocus = typeof window !== 'undefined' && Boolean(document.querySelector('[data-secret-record]:focus-within'));
@@ -82,12 +84,19 @@ export class VaultStore {
         this.pendingFetch = true;
         return;
       }
-      this.manualSecrets = nextManual.map(entry => {
+      const mappedManual = nextManual.map(entry => {
         const cached = this.revealedValues.get(entry.key);
         return cached !== undefined ? { ...entry, realValue: cached } : entry;
       });
-      this.autoSecrets = nextAuto;
+      const signature = JSON.stringify({ manual: mappedManual, auto: nextAuto, cleanupPending: nextCleanupPending });
+      const unchanged = !force && this.hasFetched && eventStream.isConnected() && signature === this.lastVaultSignature;
+      this.cleanupPending = nextCleanupPending;
       this.pendingFetch = false;
+      if (unchanged) return;
+      this.manualSecrets = mappedManual;
+      this.autoSecrets = nextAuto;
+      this.lastVaultSignature = signature;
+      this.hasFetched = true;
       this.emit();
     } catch (err: unknown) {
       if (ApiClient.isAbortError(err)) return;

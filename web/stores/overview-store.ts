@@ -47,6 +47,8 @@ export class OverviewStore {
   private initializing = false;
   private seenDisconnect = false;
   private sessionPreviews: Record<string, string> = {};
+  private lastPreviewStep: SessionStep | null = null;
+  private lastPreviewSession: string | null = null;
   private listeners = new Set<() => void>();
   private snapshot!: OverviewSnapshot;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -87,11 +89,19 @@ export class OverviewStore {
   private updateSnapshot = (): void => {
     const retained = new Set(this.sessions.map(session => session.id));
     this.sessionPreviews = Object.fromEntries(Object.entries(this.sessionPreviews).filter(([id]) => retained.has(id)));
+    if (this.displayedSession && !retained.has(this.displayedSession)) this.lastPreviewStep = null;
     if (this.step && this.displayedSession) {
-      const parsed = SessionPayload.parse(this.step.request?.body);
-      const first = SessionPayload.messages(parsed).find(message => message.role === 'user');
-      const preview = first ? SessionPayload.text(SessionPayload.safe(first.body)) : SessionPayload.text(SessionPayload.safe(parsed));
-      if (preview) this.sessionPreviews[this.displayedSession] = preview.replace(/\s+/g, ' ').slice(0, 140);
+      if (this.step !== this.lastPreviewStep || this.displayedSession !== this.lastPreviewSession) {
+        this.lastPreviewStep = this.step;
+        this.lastPreviewSession = this.displayedSession;
+        const parsed = SessionPayload.parse(this.step.request?.body);
+        const first = SessionPayload.messages(parsed).find(message => message.role === 'user');
+        const preview = first ? SessionPayload.text(SessionPayload.safe(first.body)) : SessionPayload.text(SessionPayload.safe(parsed));
+        if (preview) this.sessionPreviews[this.displayedSession] = preview.replace(/\s+/g, ' ').slice(0, 140);
+      }
+    } else {
+      this.lastPreviewStep = null;
+      this.lastPreviewSession = null;
     }
     const activeRouteId = connectionsStore.getSnapshot().workspace.selected;
     let pendingCount = 0;

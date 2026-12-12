@@ -5,6 +5,25 @@ All notable changes to CorpGate are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.4] - 2026-12-13
+
+### Added
+- Per-rule `case_sensitive` flag across SQLite (`patterns.case_sensitive`), `PatternEngine`, `PatternEditorApi` (`POST /api/patterns`, `PUT /api/patterns/:id`), `RulePreviewApi` / `RulePreviewWorker`, and the Rule editor modal (`Switch` for "Case sensitive" / "Учитывать регистр") and rule details display.
+- Safe one-time `rule_env_like_case_sensitive_v1` migration setting `case_sensitive: 1` on built-in `pat_env_like` rules (preserving `enabled`, `pattern`, and `label_template`) so lowercase assignments such as `token = "..."` are skipped in linear-time `RE2JS` matching.
+
+### Changed
+- Switched `HostLaunch` (used by `start`, `restart`, `open`, `update`, and `mcp-bridge`) to direct detached hidden background spawn (`windowsHide: true`, `stdio: 'ignore'`, `child.unref()`) by default—eliminating `schtasks`/`conhost` overhead and `_npx` cache mismatches from user terminals—while keeping OS scheduler launch available via `--via-scheduler` for sandboxed agents.
+- Added an $O(1)$ `byValue` index and revision-scoped caches (`VaultCache`) in `VaultStore` for `snapshot()`, sorted active secrets, and deduplicated `PreparedSecret` variant lists, eliminating repeated per-leaf sorts, `Set` allocations, and redundant snapshot rebuilds.
+- Updated `AutoSecretStore.register()` to check `findByValue(realValue)` before computing the 14 `SecretRepresentations.variants`, throttled internal `pruneExpired()` scans to at most once every `60_000` ms per `VaultDatabase`, and added `beginAutoTouchBatch()` / `flushAutoTouchBatch()` in `VaultStore` + `CorpGateProxyServer` to persist touched auto-secrets in one SQLite transaction per request.
+- Added optional `onMatch` callback to `TextReplacer.replace` / `replacePrepared` and `VaultStore.maskOutboundText` so `CorpGateProxyServer` records outbound `interceptedSecrets` in the same pass without a redundant full-text `checkAndRecord` scan.
+- Extracted `SlidingStreamTransformer.compile()` returning `CompiledSlidingMatcher`, cached it on `VaultSnapshot`, and reused it across `StreamRelay`, `SseTransformer`, and `StreamBuffers` content blocks.
+- Added $O(1)$ protection-generation fast-path in `RuntimeSessions.refreshProtection()` (via `VaultStore.protectionGeneration()` / `SecretRedactor.getGeneration()`), generation-scoped `SecretRedactor` snapshot caching, and `includes('$${<')` guard in `SecretRedactor.project()`.
+- Added incremental capture memoization in `ResponseChangeEvidence.snapshot()` (invalidating on projection generation changes), single-entry string normalization reuse in `ResponseNormalizer` / `StreamRelay`, shallow-spread delta emission in protocol stream adapters (`AnthropicStream`, `ResponsesStream`, `ChatStream`, `GeminiStream`), cached parent-dir/byte-counter tracking in `RuntimeLogger`, and `transactions_session_url` SQLite index in `VaultDatabase`.
+- Optimized frontend rendering by caching `SessionAliases.matcher()`, indexing `SessionOccurrences.turns()` with a `Map`, memoizing `CallInspector` / `SessionOccurrencesView` computations, caching `OverviewStore` session previews across 80 ms stream ticks, caching `CallTokenText` token regexes and `RelativeTime` `Intl.RelativeTimeFormat` instances, moving `SecretTokenBadge` observers/listeners into an opened-only child (keeping `useIntersection` on summary chips), and skipping redundant unchanged `VaultStore` emits when SSE is connected.
+
+### Fixed
+- Use `corp-gate@latest` in `HostCommand` host launcher commands (fixing `corp-gate update` stale `_npx` cache mismatch loops, with clean upgrade and removal for pre-`1.2.4` plain `corp-gate` tasks, Run registry entries, Startup shortcuts, and Unix autostart files) and raise default `RuntimeSettings.startupTimeoutMs` to `45000` ms for cold Windows Task Scheduler starts.
+
 ## [1.2.3] - 2026-12-13
 
 ### Added

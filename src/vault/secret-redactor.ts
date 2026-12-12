@@ -18,8 +18,11 @@ export class SecretRedactor {
   private generation = 0;
   private pattern?: RegExp;
   private preview?: SecretPreview;
+  private scopedCache = new WeakMap<(value: string) => string, { generation: number; scoped: SecretRedactor; formBytes: number }>();
   private metadata = new Set(['key', 'alias', 'name', 'id', 'sessionId', 'transactionId', 'requestId', 'revision', 'source', 'storage', 'origin', 'format', 'scope', 'type', 'method', 'client', 'code', 'createdAt', 'updatedAt', 'created_at', 'updated_at', 'timestamp', 'exportedAt', 'representationMetadata']);
   private content = new Set(['body', 'headers', 'prompt', 'prompt_text', 'model_response', 'intercepted_secrets', 'maskedPrompt', 'text', 'content', 'messages', 'logs', 'output', 'input', 'requestBody', 'responseBody']);
+
+  public getGeneration = (): number => this.generation;
 
   public remember = (forms: readonly SecretRepresentation[]): void => {
     const seen = new Set<string>();
@@ -33,6 +36,7 @@ export class SecretRedactor {
     this.generation++;
     this.pattern = undefined;
     this.preview = undefined;
+    this.scopedCache = new WeakMap();
   };
 
   public snapshot = (restore: (value: string) => string, inboundBytes = 0): ProtectedDiagnostics => {
@@ -42,6 +46,13 @@ export class SecretRedactor {
     let bytes = Math.min(Number.MAX_SAFE_INTEGER, 8192 + inboundBytes);
     const current = (): SecretRedactor => {
       if (generation === this.generation) return scoped;
+      const cached = this.scopedCache.get(restore);
+      if (cached && cached.generation === this.generation) {
+        bytes = Math.min(Number.MAX_SAFE_INTEGER, Math.max(bytes, 8192 + inboundBytes + cached.formBytes));
+        scoped = cached.scoped;
+        generation = this.generation;
+        return scoped;
+      }
       const next = new SecretRedactor();
       next.forms = new Map(this.forms);
       for (const [value, alias] of this.forms) {
@@ -50,29 +61,32 @@ export class SecretRedactor {
         if (derived === value) continue;
         for (const form of Object.values(SecretRepresentations.variants(derived))) if (form && !next.forms.has(form)) next.forms.set(form, alias);
       }
-      let estimated = 8192 + inboundBytes;
-      for (const [value, alias] of next.forms) estimated += 256 + 32 * value.length + 2 * alias.length + (this.forms.has(value) ? 0 : 2 * value.length);
-      bytes = Math.min(Number.MAX_SAFE_INTEGER, Math.max(bytes, estimated));
+      let formBytes = 0;
+      for (const [value, alias] of next.forms) formBytes += 256 + 32 * value.length + 2 * alias.length + (this.forms.has(value) ? 0 : 2 * value.length);
+      this.scopedCache.set(restore, { generation: this.generation, scoped: next, formBytes });
+      bytes = Math.min(Number.MAX_SAFE_INTEGER, Math.max(bytes, 8192 + inboundBytes + formBytes));
       scoped = next;
       generation = this.generation;
       return scoped;
     };
-    return { redact: <T>(value: T): T => current().redact(value), project: (value: string) => current().project(value), preview: (value: string) => current().redactPreview(value), estimatedBytes: () => { current(); return bytes; } };
+    const project = Object.assign((value: string) => current().project(value), { generation: () => this.generation });
+    return { redact: <T>(value: T): T => current().redact(value), project, preview: (value: string) => current().redactPreview(value), estimatedBytes: () => { current(); return bytes; } };
   };
 
-  public project = (value: string): ProtectedTextProjection => {
+  public project = Object.assign((value: string): ProtectedTextProjection => {
     const ranges: ProtectedTextProjection['ranges'] = [];
     if (!this.forms.size) return { text: value, ranges };
     this.pattern ??= new RegExp([...this.forms.keys()].sort((a, b) => b.length - a.length).map(form => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
-    const tokens = [...value.matchAll(/\$\$\{<[A-Z0-9_]+>\}/g)].map(match => ({ start: match.index, end: match.index + match[0].length }));
+    if (!this.pattern) return { text: value, ranges };
+    const tokens = value.includes('$${<') ? [...value.matchAll(/\$\$\{<[A-Z0-9_]+>\}/g)].map(match => ({ start: match.index, end: match.index + match[0].length })) : [];
     const text = value.replace(this.pattern, (original, offset: number) => {
-      if (tokens.some(token => offset >= token.start && offset + original.length <= token.end)) return original;
+      if (tokens.length && tokens.some(token => offset >= token.start && offset + original.length <= token.end)) return original;
       const alias = this.forms.get(original)!;
       ranges.push({ start: offset, end: offset + original.length, replacement: alias });
       return alias;
     });
     return { text, ranges };
-  };
+  }, { generation: () => this.generation });
 
   private text = (value: string, boundary = value.length): string => {
     const projected = this.project(value);

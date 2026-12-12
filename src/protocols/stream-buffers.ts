@@ -1,5 +1,5 @@
 import { VaultStore } from '../vault/store.js';
-import { SlidingStreamTransformer } from '../proxy/sliding-buffer.js';
+import { CompiledSlidingMatcher, SlidingStreamTransformer } from '../proxy/sliding-buffer.js';
 import { ContentFields } from './content-fields.js';
 import { ResponseChangeEvidence, RestorationMatch } from '../telemetry/response-change-evidence.js';
 
@@ -14,14 +14,17 @@ interface DeltaBuffer {
 export class StreamBuffers {
   private buffers = new Map<string, DeltaBuffer>();
   private sequence = 0;
+  private matcher: CompiledSlidingMatcher;
 
-  constructor(private vault: Pick<VaultStore, 'getInboundReplacements' | 'unmaskInboundText'>, private windowSize: number, private onValue: (text: string) => void, private evidence?: ResponseChangeEvidence) {}
+  constructor(private vault: Pick<VaultStore, 'getInboundReplacements' | 'unmaskInboundText'> & { compiledSlidingMatcher?: CompiledSlidingMatcher }, private windowSize: number, private onValue: (text: string) => void, private evidence?: ResponseChangeEvidence) {
+    this.matcher = vault.compiledSlidingMatcher ?? SlidingStreamTransformer.compile(vault.getInboundReplacements());
+  }
 
   public append = (key: string, value: string, emit: (value: string) => void, argumentsMode = false): void => {
     let buffer = this.buffers.get(key);
     if (!buffer) {
       const changes: RestorationMatch[] = [];
-      buffer = { raw: '', emit, changes, fieldId: key + '#' + (++this.sequence), transformer: argumentsMode ? undefined : new SlidingStreamTransformer(this.vault.getInboundReplacements(), this.windowSize, match => { if (this.evidence) changes.push(match); }) };
+      buffer = { raw: '', emit, changes, fieldId: key + '#' + (++this.sequence), transformer: argumentsMode ? undefined : new SlidingStreamTransformer(this.matcher, this.windowSize, match => { if (this.evidence) changes.push(match); }) };
       this.buffers.set(key, buffer);
     }
     buffer.raw += value;

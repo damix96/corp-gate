@@ -107,7 +107,7 @@ export class ApiClient {
   public deleteSecret = (key: string) => this.request<{ success: boolean }>(`/api/vault/secret/${encodeURIComponent(key)}`, { method: 'DELETE' });
   public promoteSecret = (payload: { key: string }) => this.request<{ success: boolean; secret: SecretRecord }>('/api/vault/promote', { method: 'POST', body: JSON.stringify(payload) });
   public getPatterns = () => this.request<PatternRecord[]>('/api/patterns');
-  public createPattern = (payload: { name: string; pattern: string; type: string; label_template: string | null; token_template?: string }) => this.request<{ success: boolean; pattern: PatternRecord }>('/api/patterns', { method: 'POST', body: JSON.stringify(payload) });
+  public createPattern = (payload: { name: string; pattern: string; type: string; label_template: string | null; token_template?: string; case_sensitive?: number | boolean }) => this.request<{ success: boolean; pattern: PatternRecord }>('/api/patterns', { method: 'POST', body: JSON.stringify(payload) });
   public updatePattern = (id: string, payload: Record<string, unknown>) => this.request<{ success: boolean; pattern: PatternRecord }>(`/api/patterns/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });
   public togglePattern = (id: string) => this.request<{ success: boolean; pattern: PatternRecord }>(`/api/patterns/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
   public deletePattern = (id: string) => this.request<{ success: boolean }>(`/api/patterns/${encodeURIComponent(id)}`, { method: 'DELETE' });

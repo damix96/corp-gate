@@ -2,6 +2,7 @@ import { RuntimeArguments } from './arguments.js';
 import { RuntimeOptions, RuntimeSettings } from './settings.js';
 import { CorpGateRuntime } from './service.js';
 import { RuntimeLauncher } from './launcher.js';
+import { HostLaunch } from './host-launch.js';
 import { SetupCommand } from '../setup/command.js';
 import { AutostartCommand } from '../setup/autostart-command.js';
 import { InitCommand } from '../setup/init-command.js';
@@ -27,19 +28,21 @@ export class RuntimeCommand {
       console.log([
         'npx corp-gate <start|stop|restart|status|open|logs|doctor|probe|setup|init|restore|autostart|update|mcp-bridge> [--port N] [--data-dir PATH] [--db PATH]',
         'Getting started:',
-        '  1. start [--port N] [--data-dir PATH] [--db PATH] [--window-mode headless|minimized|normal] start CorpGate gateway and MCP server',
+        '  1. start [--port N] [--data-dir PATH] [--db PATH] [--via-scheduler] [--window-mode headless|minimized|normal] start CorpGate gateway and MCP server',
         '  2. init [--yes|-y] [--dry-run] [--json] [--cwd PATH] [--window-mode MODE] discover and switch existing client BASE_URLs',
         '  3. autostart [shortcut|scheduler|registry|launchagent|xdg|systemd|off] [--window-mode MODE] configure login autostart',
         'Commands:',
         '  open                                                 open the web dashboard in a browser',
         '  logs [--lines N] [--json]                            print recent corpgate.log entries (default 100)',
         '  status | stop | restart                              check status, stop, or restart the running gateway',
-        '  update                                               update CorpGate package and restart the gateway',
+        '  update [--via-scheduler]                             update CorpGate package and restart the gateway',
         '  doctor                                               verify server, dashboard, and MCP readiness',
         '  probe --connection PREFIX --model MODEL --api-format anthropic|openai [--endpoint PATH] [--credential-env NAME --credential-header authorization|x-api-key --credential-prefix PREFIX]',
         '  restore [--json]                                     restore backed-up client configurations from init-manifest.json',
         '  setup [--client codex|claude|cursor]                 (read-only) print manual instructions only',
         '  mcp-bridge                                           run stdio MCP bridge',
+        'Options:',
+        '  --via-scheduler                                      launch via OS scheduler instead of direct background spawn (for sandboxed agents on Windows)',
       ].join('\n'));
       return;
     }
@@ -67,7 +70,8 @@ export class RuntimeCommand {
       console.log(args.values.json ? JSON.stringify({ logPath: args.settings.logPath, lines: entries }) : (entries.length ? entries.join('\n') : `No log entries found at ${args.settings.logPath}`));
       return;
     }
-    const launcher = new RuntimeLauncher(args.settings);
+    const viaScheduler = Boolean(args.values['via-scheduler']);
+    const launcher = new RuntimeLauncher(args.settings, new HostLaunch(args.settings, viaScheduler).start, process.platform, viaScheduler);
     if (args.command === 'open') {
       await launcher.ensure();
       const adminToken = new RuntimeCredentials(args.settings).readAdminToken();

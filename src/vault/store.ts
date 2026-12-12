@@ -10,6 +10,9 @@ import { SecretProjection } from './secret-projection.js';
 import { ProtectedTextProjection, SecretRedactor } from './secret-redactor.js';
 import { protectedBatch, protectedTargets, ProtectedManualBatch, ProtectedReceipt, ProtectedTarget, ProtectedManualTarget, ProtectedValuesInput, ProtectedWrites } from './protected-writes.js';
 import { AutoSecretStore } from './auto-secrets.js';
+import { VaultCache, VaultSnapshot } from './vault-cache.js';
+
+export type { VaultSnapshot } from './vault-cache.js';
 
 interface ManualWrite { key: string; realValue: string; description?: string; isSecret?: boolean }
 
@@ -20,6 +23,9 @@ export class VaultStore {
   private archived: SecretEntry[] = [];
   private forms = new Map<string, readonly SecretRepresentation[]>();
   private redactor = new SecretRedactor();
+  private cache = new VaultCache();
+  private autoTouchBatchDepth = 0;
+  private touchedAutoKeys = new Set<string>();
 
   constructor(db?: VaultDatabase) {
     this.db = db ?? new VaultDatabase();
@@ -39,6 +45,7 @@ export class VaultStore {
       if (!this.db.updateSecretMask(key, maskInAi, updatedAt, stored.write_revision || '')) throw Object.assign(new Error('A variable changed. Refresh before toggling masking.'), { statusCode: 409, code: 'SECRET_WRITE_CONFLICT' });
     });
     Object.assign(s, { maskInAi, updatedAt });
+    this.cache.bump();
     return true;
   };
 
@@ -87,6 +94,7 @@ export class VaultStore {
     for (const entry of this.manualSecrets.values()) entry.retainedVersions = this.archived.filter(version => version.key === entry.key).length;
     for (const entry of [...this.manualSecrets.values(), ...this.autoSecrets.values()]) if (entry.isSecret) this.redactor.remember(this.getSecretRepresentations(entry));
     for (const row of this.db.getVersions().filter(row => row.is_secret)) this.redactor.remember(this.historicalRedactions(row));
+    this.cache.bump();
   };
 
   private entry = (key: string, realValue: string, description?: string): SecretEntry => {
@@ -141,6 +149,7 @@ export class VaultStore {
     });
     this.archived = this.archived.map(entry => protectedKeys.has(entry.key) || unprotectedKeys.has(entry.key) ? { ...entry, isSecret: protectedKeys.has(entry.key) } : entry);
     this.redactor.remember(retained);
+    this.cache.bump();
     if (this.db.protectedStorage.cleanupPending) this.db.protectedStorage.clean();
     return entries.map(entry => this.manualSecrets.get(entry.key)!);
   };
@@ -161,6 +170,7 @@ export class VaultStore {
   public protectManualSecret = (key: string): SecretEntry | null => this.setManualProtection(key, { isSecret: true });
   public publicEntry = (entry: SecretEntry): SecretPublicEntry => ({ ...SecretProjection.entry(entry), description: this.redactor.redact(entry.description) });
   public redactProtected = <T>(value: T): T => this.redactor.redact(value);
+  public protectionGeneration = (): number => this.redactor.getGeneration();
   public projectProtectedText = (value: string): ProtectedTextProjection => this.redactor.project(value);
   public redactProtectedPreview = (value: string): string => this.redactor.redactPreview(value);
   public getSecretStorageNotice = () => this.db.protectedStorage.notice();
@@ -215,23 +225,19 @@ export class VaultStore {
     if (this.db.protectedStorage.cleanupPending) this.db.protectedStorage.clean();
     this.archived = this.archived.map(entry => entry.key === key ? { ...entry, key: name } : entry);
     renamed.retainedVersions = this.archived.filter(entry => entry.key === name).length;
+    this.cache.bump();
     return renamed;
   };
 
-  public pruneExpiredAutoSecrets = (now = Date.now()): number => AutoSecretStore.pruneExpired(this.db, this.autoSecrets, this.forms, now);
-
-  public setAutoSecret = (key: string, realValue: string, description?: string): SecretEntry =>
-    AutoSecretStore.create(this.db, this.autoSecrets, this.forms, this.entry(key, realValue, description), forms => this.redactor.remember(forms));
-
-  public findByValue = (value: string): SecretEntry | undefined => [...this.manualSecrets.values(), ...this.autoSecrets.values()].find(entry => entry.realValue === value);
-
-  public previewLabel = (value: string, prefix: string) => {
-    const existing = this.findByValue(value);
-    return { labelPrefix: prefix, alias: existing?.alias || '$${<' + prefix + '_' + this.db.aliases.randomSuffix() + '>}', existing: Boolean(existing), labelNotice: existing ? 'A label is already assigned to this value; the template will not change it.' : 'Group contents in the label are visible to the provider. The suffix is provisional; a new one will be assigned upon detection.' };
-  };
+  public pruneExpiredAutoSecrets = (now = Date.now()): number => { const removed = AutoSecretStore.pruneExpired(this.db, this.autoSecrets, this.forms, now); if (removed > 0) this.cache.bump(); return removed; };
+  public setAutoSecret = (key: string, realValue: string, description?: string): SecretEntry => AutoSecretStore.create(this.db, this.autoSecrets, this.forms, this.entry(key, realValue, description), forms => this.redactor.remember(forms), this.cache.bump);
+  public findByValue = (value: string): SecretEntry | undefined => this.cache.findByValue(value, this.manualSecrets.values(), this.autoSecrets.values());
+  public previewLabel = (value: string, prefix: string) => { const existing = this.findByValue(value); return { labelPrefix: prefix, alias: existing?.alias || '$${<' + prefix + '_' + this.db.aliases.randomSuffix() + '>}', existing: Boolean(existing), labelNotice: existing ? 'A label is already assigned to this value; the template will not change it.' : 'Group contents in the label are visible to the provider. The suffix is provisional; a new one will be assigned upon detection.' }; };
+  public beginAutoTouchBatch = (): void => { this.autoTouchBatchDepth++; };
+  public flushAutoTouchBatch = (): void => { if (this.autoTouchBatchDepth > 0) this.autoTouchBatchDepth--; if (this.autoTouchBatchDepth === 0) AutoSecretStore.flushBatch(this.db, this.autoSecrets, this.touchedAutoKeys); };
 
   public registerAutoDetectedSecret = (realValue: string, type: string, prefix = LabelTemplate.prefix(type)): SecretEntry =>
-    AutoSecretStore.register(this.db, this.autoSecrets, this.forms, this.findByValue, key => this.entry(key, realValue, 'Auto-detected ' + type), prefix, forms => this.redactor.remember(forms));
+    AutoSecretStore.register(this.db, this.autoSecrets, this.forms, this.findByValue, realValue, key => this.entry(key, realValue, 'Auto-detected ' + type), prefix, forms => this.redactor.remember(forms), this.autoTouchBatchDepth > 0 ? this.touchedAutoKeys : undefined, this.cache.bump);
 
   public getManualSecrets = (): SecretEntry[] => [...this.manualSecrets.values()];
   public getAutoSecrets = (): SecretEntry[] => [...this.autoSecrets.values()];
@@ -256,6 +262,7 @@ export class VaultStore {
     this.autoSecrets.delete(key);
     this.manualSecrets.set(key, manual);
     if (manual.isSecret) this.redactor.remember(forms);
+    this.cache.bump();
     if (this.db.protectedStorage.cleanupPending) this.db.protectedStorage.clean();
     return manual;
   };
@@ -263,18 +270,14 @@ export class VaultStore {
   public deleteSecret = (key: string): boolean => {
     const entry = this.manualSecrets.get(key) || this.autoSecrets.get(key);
     if (!entry) return false;
-    this.db.aliases.transaction(() => {
-      this.db.deleteSecret(key); this.db.deleteAutoSecret(key);
-      if (entry.storage !== 'manual') this.db.aliases.forget(entry.alias);
-    });
-    this.forms.delete(entry.alias);
-    this.manualSecrets.delete(key);
-    this.autoSecrets.delete(key);
+    this.db.aliases.transaction(() => { this.db.deleteSecret(key); this.db.deleteAutoSecret(key); if (entry.storage !== 'manual') this.db.aliases.forget(entry.alias); });
+    this.forms.delete(entry.alias); this.manualSecrets.delete(key); this.autoSecrets.delete(key);
+    this.cache.bump();
     if (this.db.protectedStorage.cleanupPending) this.db.protectedStorage.clean();
     return true;
   };
 
-  public getAllActiveSecrets = (): SecretEntry[] => [this.getManualSecrets(), this.getAutoSecrets()].flatMap(secrets => secrets.filter(secret => secret.maskInAi).sort((a, b) => b.realValue.length - a.realValue.length));
+  public getAllActiveSecrets = (): SecretEntry[] => this.cache.activeSecrets(this.manualSecrets.values(), this.autoSecrets.values(), this.getSecretRepresentations);
   private activeAliases = (): ReadonlySet<string> => new Set([...this.forms.values()].flatMap(forms => forms.map(form => form.alias)));
   public getSecretRepresentations = (secret: Pick<SecretEntry, 'alias'>): readonly SecretRepresentation[] => this.forms.get(secret.alias) || [];
   public getArchivedRepresentations = (row: SecretRow): readonly SecretRepresentation[] => this.db.archivedRepresentations.get(this.db.protectedStorage.decode(row));
@@ -284,15 +287,9 @@ export class VaultStore {
     return [...new Set(Object.values(VaultStore.computeVariants(row.real_value)))].filter(Boolean).map(value => ({ value, alias: known.find(form => form.value === value)?.alias || row.alias }));
   };
   public getInboundReplacements = (): Array<{ from: string; to: string; key?: string }> => [...this.manualSecrets.values(), ...this.autoSecrets.values()].flatMap(secret => this.getSecretRepresentations(secret).map(({ alias, value }) => ({ from: alias, to: value, key: secret.key })));
-  public maskManualText = (text: string): string => TextReplacer.replace(text, this.getManualSecrets(), this.getSecretRepresentations);
-  public maskOutboundText = (text: string): string => TextReplacer.replace(text, [...this.getManualSecrets(), ...this.getAutoSecrets()], this.getSecretRepresentations);
-  public snapshot = () => {
-    const replacements = this.getInboundReplacements();
-    const inbound = new Map(replacements.map(({ from, to }) => [from, to]));
-    const unmaskInboundText = (text: string) => TextReplacer.unmask(text, inbound);
-    const inboundBytes = replacements.reduce((bytes, { from, to, key }) => bytes + 256 + 2 * (from.length + to.length + (key?.length || 0)), 256);
-    return { getInboundReplacements: () => replacements, unmaskInboundText, diagnostics: this.redactor.snapshot(unmaskInboundText, inboundBytes) };
-  };
-  public unmaskInboundText = (text: string): string => TextReplacer.unmask(text, new Map(this.getInboundReplacements().map(({ from, to }) => [from, to])));
+  public maskManualText = (text: string): string => TextReplacer.replacePrepared(text, this.cache.preparedManual(this.manualSecrets.values(), this.autoSecrets.values(), this.getSecretRepresentations));
+  public maskOutboundText = (text: string, onMatch?: (secret: SecretEntry) => void): string => TextReplacer.replacePrepared(text, this.cache.preparedAll(this.manualSecrets.values(), this.autoSecrets.values(), this.getSecretRepresentations), onMatch);
+  public snapshot = (): VaultSnapshot => this.cache.snapshot(this.getInboundReplacements, this.redactor);
+  public unmaskInboundText = (text: string): string => this.snapshot().unmaskInboundText(text);
   public unmaskObject = <T>(obj: T): T => TextReplacer.unmaskObject(obj, this.unmaskInboundText);
 }

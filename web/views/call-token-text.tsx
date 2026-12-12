@@ -1,13 +1,28 @@
+import { useMemo } from 'react';
 import { SecretTokenBadge } from './secret-token-badge.js';
 import { SessionLiteral } from './session-literal.js';
 import type { SessionAlias } from '../models/session-aliases.js';
 
 interface CallTokenTextProps { text: string; secretsMap?: Map<string, Partial<SessionAlias> & { key: string }>; }
 
+const DEFAULT_TOKEN_REGEX = /\$\$\{<[^<>]+>\}/g;
+const matcherCache = new WeakMap<Map<string, Partial<SessionAlias> & { key: string }>, RegExp>();
+
+const getMatcher = (secretsMap?: Map<string, Partial<SessionAlias> & { key: string }>): RegExp => {
+  if (!secretsMap?.size) return DEFAULT_TOKEN_REGEX;
+  let cached = matcherCache.get(secretsMap);
+  if (!cached) {
+    const aliases = [...secretsMap.keys()].filter(k => k.startsWith('$$')).sort((a, b) => b.length - a.length);
+    cached = aliases.length ? new RegExp(aliases.map(a => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).concat('\\$\\$\\{<[^<>]+>\\}').join('|'), 'g') : DEFAULT_TOKEN_REGEX;
+    matcherCache.set(secretsMap, cached);
+  }
+  return cached;
+};
+
 export const CallTokenText = ({ text, secretsMap }: CallTokenTextProps) => {
+  const regex = useMemo(() => getMatcher(secretsMap), [secretsMap]);
   if (typeof text !== 'string') return null;
-  const aliases = secretsMap ? [...secretsMap.keys()].filter(k => k.startsWith('$$')).sort((a, b) => b.length - a.length) : [];
-  const regex = new RegExp(aliases.map(a => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).concat('\\$\\$\\{<[^<>]+>\\}').join('|'), 'g');
+  if (!text.includes('$$')) return <><SessionLiteral key="text-0" text={text} /></>;
   const parts: React.ReactNode[] = [];
   let offset = 0;
   for (const match of text.matchAll(regex)) {

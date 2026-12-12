@@ -26,6 +26,6 @@ export class RuntimeArguments {
     yes: { type: 'boolean', short: 'y' }, json: { type: 'boolean' }, cwd: { type: 'string' },
     'host-settings': { type: 'string' }, connection: { type: 'string' }, model: { type: 'string' }, 'api-format': { type: 'string' }, endpoint: { type: 'string' },
     'credential-env': { type: 'string' }, 'credential-header': { type: 'string' }, 'credential-prefix': { type: 'string' }, lines: { type: 'string' },
-    'window-mode': { type: 'string' },
+    'window-mode': { type: 'string' }, 'via-scheduler': { type: 'boolean', default: false },
   } });
 }

@@ -8,6 +8,7 @@ import { SseTransformer } from './sse-transformer.js';
 import { ResponseNormalizer } from './response-normalizer.js';
 import { ResponseHeaders } from './response-headers.js';
 import { ResponseChangeEvidence } from '../telemetry/response-change-evidence.js';
+import { CompiledSlidingMatcher } from './sliding-buffer.js';
 
 export interface StreamIdentity {
   txId: string;
@@ -16,7 +17,7 @@ export interface StreamIdentity {
 }
 
 export class StreamRelay {
-  constructor(private vault: Pick<VaultStore, 'getInboundReplacements' | 'unmaskInboundText'>, private hooks: HookManager, private events: EventBroadcaster, private windowSize: number) {}
+  constructor(private vault: Pick<VaultStore, 'getInboundReplacements' | 'unmaskInboundText'> & { compiledSlidingMatcher?: CompiledSlidingMatcher }, private hooks: HookManager, private events: EventBroadcaster, private windowSize: number) {}
 
   public run = async (upstream: Response, reply: FastifyReply, context: ResponseContext, identity: StreamIdentity, onValue: (text: string) => void, onProgress: (body: string, sample: string) => boolean = () => true, signal?: AbortSignal, evidence?: ResponseChangeEvidence, projectPreview: (text: string) => string | undefined = text => text) => {
     const transformer = new SseTransformer(this.vault, this.windowSize, onValue, undefined, evidence);

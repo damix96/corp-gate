@@ -8,6 +8,13 @@ interface RelativeTimeProps {
   fw?: number;
 }
 
+const relativeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+const getRelativeFormatter = (lang: string): Intl.RelativeTimeFormat => {
+  let formatter = relativeFormatters.get(lang);
+  if (!formatter) { formatter = new Intl.RelativeTimeFormat(lang, { numeric: 'always' }); relativeFormatters.set(lang, formatter); }
+  return formatter;
+};
+
 export const RelativeTime = ({ timestamp, size = 'xs', c = 'dimmed', fw }: RelativeTimeProps) => {
   const { locale, t } = useLocale();
 
@@ -29,7 +36,7 @@ export const RelativeTime = ({ timestamp, size = 'xs', c = 'dimmed', fw }: Relat
   const lang = locale === 'en' ? 'en' : 'ru';
   const label = absSec < 10
     ? t('relativeTime.justNow')
-    : new Intl.RelativeTimeFormat(lang, { numeric: 'always' }).format(Math.trunc(seconds / scale), unit);
+    : getRelativeFormatter(lang).format(Math.trunc(seconds / scale), unit);
 
   const fullDate = date.toLocaleString(locale === 'en' ? 'en-US' : 'ru-RU', { dateStyle: 'full', timeStyle: 'long' });
 

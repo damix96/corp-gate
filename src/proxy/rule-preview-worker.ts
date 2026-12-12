@@ -11,7 +11,7 @@ class RulePreviewWorker {
   more = false;
   contexts: Record<string, string> = {};
   seen = 0;
-  regex = new RegExp(workerData.pattern, 'gi');
+  regex = new RegExp(workerData.pattern, workerData.case_sensitive ? 'g' : 'gi');
 
   scan = (row: PreviewRow) => {
     const originals = new Map<string, string>();

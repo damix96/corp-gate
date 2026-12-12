@@ -52,24 +52,25 @@ export class AutostartInstaller {
     return { mode, ...result, message: 'Autostart is configured for the next user login. The server has not been started.' };
   };
   private launchMode = (): WindowsLaunchMode => new WindowsLaunchModeStore(this.settings.dataDir).read();
-  private command = (mode: WindowsLaunchMode = this.launchMode()): string => {
+  private command = (mode: WindowsLaunchMode = this.launchMode(), shell = HostCommand.shell(this.settings)): string => {
     const cmd = SystemCommands.system32('cmd.exe', this.env);
-    if (mode === 'headless') return '"' + SystemCommands.system32('conhost.exe', this.env) + '" --headless ' + SystemCommands.quote(cmd) + ' /d /s /c "' + HostCommand.shell(this.settings) + '"';
-    if (mode === 'minimized') return '"' + cmd + '" /d /s /c "start "" /min ' + SystemCommands.quote(cmd) + ' /d /s /c "' + HostCommand.shell(this.settings) + '""';
-    return '"' + cmd + '" /d /s /c "' + HostCommand.shell(this.settings) + '"';
+    if (mode === 'headless') return '"' + SystemCommands.system32('conhost.exe', this.env) + '" --headless ' + SystemCommands.quote(cmd) + ' /d /s /c "' + shell + '"';
+    if (mode === 'minimized') return '"' + cmd + '" /d /s /c "start "" /min ' + SystemCommands.quote(cmd) + ' /d /s /c "' + shell + '""';
+    return '"' + cmd + '" /d /s /c "' + shell + '"';
   };
   private shortcutTarget = (): string => {
     const appData = SystemCommands.env(this.env, 'APPDATA') || (this.home ? path.win32.join(this.home, 'AppData', 'Roaming') : '');
     if (!appData) throw new Error('APPDATA is required for the current-user Startup folder.');
     return path.join(appData, 'Microsoft/Windows/Start Menu/Programs/Startup/CorpGate.lnk');
   };
-  private shortcutDefinition = (): ShortcutDefinition => ({ executable: SystemCommands.system32('cmd.exe', this.env), arguments: '/d /s /c "' + HostCommand.shell(this.settings) + '"', workingDirectory: this.settings.dataDir, windowStyle: 7 });
+  private shortcutDefinition = (shell = HostCommand.shell(this.settings)): ShortcutDefinition => ({ executable: SystemCommands.system32('cmd.exe', this.env), arguments: '/d /s /c "' + shell + '"', workingDirectory: this.settings.dataDir, windowStyle: 7 });
+  private knownShortcuts = (): ShortcutDefinition[] => HostCommand.shells(this.settings).map(shell => this.shortcutDefinition(shell));
   private shortcut = (): { changed: boolean; target: string } => {
     const target = this.shortcutTarget();
     const definition = this.shortcutDefinition();
     const previous = this.shortcuts.inspect(target);
     if (this.shortcuts.equal(previous, definition)) return { changed: false, target };
-    if (previous && previous.arguments !== definition.arguments) throw new Error('CorpGate.lnk already points to a different configuration; it was not changed.');
+    if (previous && !this.knownShortcuts().some(known => known.arguments === previous.arguments)) throw new Error('CorpGate.lnk already points to a different configuration; it was not changed.');
     mkdirSync(path.dirname(target), { recursive: true });
     mkdirSync(this.settings.dataDir, { recursive: true });
     const temporary = path.join(path.dirname(target), this.owner + '-' + randomUUID() + '.lnk');
@@ -81,7 +82,7 @@ export class AutostartInstaller {
     return { changed: true, target };
   };
   private legacyCmds = (): string[] => [...new Set([SystemCommands.env(this.env, 'ComSpec'), SystemCommands.system32('cmd.exe', this.env), path.win32.join(SystemCommands.env(this.env, 'SystemRoot') || 'C:\\Windows', 'System32/cmd.exe')].filter((value): value is string => Boolean(value)))];
-  private matchesRegistry = (output: string, allowOtherModes = false): boolean => output.includes(this.command()) || (allowOtherModes && (WindowsLaunchModeStore.modes.some(mode => output.includes(this.command(mode))) || this.legacyCmds().some(cmd => output.includes('"' + cmd + '" /d /s /c "' + HostCommand.shell(this.settings) + '"'))));
+  private matchesRegistry = (output: string, allowOtherModes = false): boolean => output.includes(this.command()) || (allowOtherModes && HostCommand.shells(this.settings).some(shell => WindowsLaunchModeStore.modes.some(mode => output.includes(this.command(mode, shell))) || this.legacyCmds().some(cmd => output.includes('"' + cmd + '" /d /s /c "' + shell + '"'))));
   private registry = (): { changed: boolean; target: string } => {
     const reg = SystemCommands.system32('reg.exe', this.env);
     const query = this.run(reg, ['query', this.key, '/v', this.owner]);
@@ -98,7 +99,8 @@ export class AutostartInstaller {
     if (mode === 'shortcut') {
       const target = this.shortcutTarget();
       if (!existsSync(target)) return false;
-      if (!this.shortcuts.equal(this.shortcuts.inspect(target), this.shortcutDefinition())) throw new Error('The shortcut was changed outside CorpGate; it was not removed.');
+      const current = this.shortcuts.inspect(target);
+      if (!this.knownShortcuts().some(known => this.shortcuts.equal(current, known))) throw new Error('The shortcut was changed outside CorpGate; it was not removed.');
       rmSync(target);
       return true;
     }

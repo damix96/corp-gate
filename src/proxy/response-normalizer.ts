@@ -2,7 +2,10 @@ import { ResponseContent } from '../protocols/response-content.js';
 import { StreamContent } from '../protocols/stream-content.js';
 
 export class ResponseNormalizer {
-  public static normalize = (body: any): any => {
+  private static lastInput?: string;
+  private static lastOutput: any;
+
+  private static compute = (body: any): any => {
     if (body === null || body === undefined) return body;
     let data = body;
     if (typeof data === 'string') {
@@ -21,5 +24,16 @@ export class ResponseNormalizer {
       if (content.length || Array.isArray(data.content)) return { ...data, content };
     }
     return data;
+  };
+
+  public static normalize = (body: any): any => {
+    if (typeof body === 'string') {
+      if (body === ResponseNormalizer.lastInput) return ResponseNormalizer.lastOutput;
+      const result = ResponseNormalizer.compute(body);
+      ResponseNormalizer.lastInput = body;
+      ResponseNormalizer.lastOutput = result;
+      return result;
+    }
+    return ResponseNormalizer.compute(body);
   };
 }

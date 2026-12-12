@@ -133,7 +133,7 @@ export const RulesView = () => {
                             </Group>
                             <Code block mb="xs">{pattern.pattern || pattern.regex}</Code>
                             <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-                              <Text size="xs" c="dimmed">{t('rules.searchParamsLabel')} {pattern.id === 'pat_any_ip' ? t('rules.paramsAnyIp') : t('rules.paramsDefault')}</Text>
+                              <Text size="xs" c="dimmed">{t('rules.searchParamsLabel')} {t(pattern.id === 'pat_any_ip' ? (pattern.case_sensitive ? 'rules.paramsAnyIpCaseSensitive' : 'rules.paramsAnyIp') : (pattern.case_sensitive ? 'rules.paramsCaseSensitive' : 'rules.paramsDefault'))}</Text>
                               <Button size="xs" variant="subtle" c="red" onClick={() => openDeleteRuleConfirm(pattern)}>{t('rules.deleteBtn')}</Button>
                             </Group>
                           </Accordion.Panel>

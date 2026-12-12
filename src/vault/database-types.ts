@@ -29,6 +29,7 @@ export interface PatternRow {
   pattern: string;
   type: string;
   label_template?: string | null;
+  case_sensitive?: number;
   enabled: number;
   created_at: string;
 }

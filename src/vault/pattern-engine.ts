@@ -37,11 +37,12 @@ export class PatternEngine {
     EnvLikeRule.install(db);
   }
 
-  private compile = (pattern: string): RE2JS => {
-    let regex = this.compiled.get(pattern);
+  private compile = (pattern: string, caseSensitive = false): RE2JS => {
+    const key = `${caseSensitive ? '1' : '0'}:${pattern}`;
+    let regex = this.compiled.get(key);
     if (!regex) {
-      regex = RE2JS.compile(pattern, RE2JS.CASE_INSENSITIVE);
-      this.compiled.set(pattern, regex);
+      regex = RE2JS.compile(pattern, caseSensitive ? 0 : RE2JS.CASE_INSENSITIVE);
+      this.compiled.set(key, regex);
     }
     return regex;
   };
@@ -61,16 +62,16 @@ export class PatternEngine {
     this.db.setSetting('rule_database_uri_v2', '1');
   };
 
-  public static validateRegex = (pat: string): string | null => {
+  public static validateRegex = (pat: string, caseSensitive = false): string | null => {
     try {
-      RE2JS.compile(pat, RE2JS.CASE_INSENSITIVE);
+      RE2JS.compile(pat, caseSensitive ? 0 : RE2JS.CASE_INSENSITIVE);
       return null;
     } catch (error) {
       return 'Invalid or unsupported RE2 expression (lookahead, lookbehind, and backreferences are not supported): ' + (error instanceof Error ? error.message : String(error));
     }
   };
 
-  public static isValidRegex = (pat: string): boolean => PatternEngine.validateRegex(pat) === null;
+  public static isValidRegex = (pat: string, caseSensitive = false): boolean => PatternEngine.validateRegex(pat, caseSensitive) === null;
 
   public invalidateCache = (): void => {
     this.cachedActive = null;
@@ -84,7 +85,7 @@ export class PatternEngine {
     for (const row of this.db.getPatterns()) {
       if (row.enabled !== 1) continue;
       LabelTemplate.validate(row.pattern, row.label_template);
-      active.push({ row, regex: this.compile(row.pattern) });
+      active.push({ row, regex: this.compile(row.pattern, Boolean(row.case_sensitive)) });
     }
     this.cachedActive = active;
     this.cachedVersion = version;
@@ -93,11 +94,12 @@ export class PatternEngine {
 
   public getPatterns = (): PatternRow[] => this.db.getPatterns();
 
-  public addPattern = (name: string, pattern: string, type: string = 'custom', label_template: string | null = null): PatternRow | null => {
-    if (!PatternEngine.isValidRegex(pattern)) return null;
+  public addPattern = (name: string, pattern: string, type: string = 'custom', label_template: string | null = null, case_sensitive: number | boolean = 0): PatternRow | null => {
+    const cs = case_sensitive ? 1 : 0;
+    if (!PatternEngine.isValidRegex(pattern, Boolean(cs))) return null;
     LabelTemplate.validate(pattern, label_template);
     const id = 'pat_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
-    const row: PatternRow = { id, name, pattern, type, label_template, enabled: 1, created_at: new Date().toISOString() };
+    const row: PatternRow = { id, name, pattern, type, label_template, case_sensitive: cs, enabled: 1, created_at: new Date().toISOString() };
     this.db.upsertPattern(row);
     this.invalidateCache();
     return row;
@@ -109,11 +111,12 @@ export class PatternEngine {
     return deleted;
   };
 
-  public updatePattern = (id: string, draft: Pick<PatternRow, 'name' | 'pattern' | 'type' | 'enabled' | 'label_template'>): PatternRow | null => {
+  public updatePattern = (id: string, draft: Pick<PatternRow, 'name' | 'pattern' | 'type' | 'enabled' | 'label_template'> & { case_sensitive?: number }): PatternRow | null => {
     const current = this.db.getPatterns().find(row => row.id === id);
-    if (!current || !PatternEngine.isValidRegex(draft.pattern)) return null;
+    const caseSensitive = draft.case_sensitive === undefined ? (current?.case_sensitive ?? 0) : (draft.case_sensitive ? 1 : 0);
+    if (!current || !PatternEngine.isValidRegex(draft.pattern, Boolean(caseSensitive))) return null;
     LabelTemplate.validate(draft.pattern, draft.label_template === undefined ? current.label_template : draft.label_template);
-    const updated = { ...current, ...draft };
+    const updated = { ...current, ...draft, case_sensitive: caseSensitive };
     this.db.upsertPattern(updated);
     this.invalidateCache();
     return updated;

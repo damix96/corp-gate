@@ -12,6 +12,7 @@ export class SessionAliases {
   };
 
   entries = new Map<string, SessionAlias>();
+  private cachedMatcher?: RegExp;
 
   constructor(step: SessionStep, records: SecretRecord[] = []) {
     for (const secret of [...records, ...(step.interceptedSecrets || [])]) {
@@ -21,7 +22,7 @@ export class SessionAliases {
     }
   }
 
-  matcher = (): RegExp => new RegExp([...this.entries.keys()].filter(Boolean).sort((a, b) => b.length - a.length).map(alias => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).concat('\\$\\$\\{<[^<>]+>\\}').join('|'), 'g');
+  matcher = (): RegExp => (this.cachedMatcher ??= new RegExp([...this.entries.keys()].filter(Boolean).sort((a, b) => b.length - a.length).map(alias => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).concat('\\$\\$\\{<[^<>]+>\\}').join('|'), 'g'));
 
   used = (body: unknown): SessionAlias[] => {
     const counts = new Map<string, number>();

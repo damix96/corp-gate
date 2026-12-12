@@ -49,7 +49,7 @@ export class CorpGateProxyServer {
   private sessionResolver = new SessionResolver();
   private payloadCodec = new PayloadCodec();
   private upstreamClient = new UpstreamClient();
-  private runtime = new RuntimeSessions(undefined, (sessionId, reason) => this.eventBroadcaster.broadcast({ id: crypto.randomUUID(), type: 'session_removed', timestamp: new Date().toISOString(), client: '', details: { sessionId, reason } }), undefined, record => this.vault.redactProtected(record));
+  private runtime = new RuntimeSessions(undefined, (sessionId, reason) => this.eventBroadcaster.broadcast({ id: crypto.randomUUID(), type: 'session_removed', timestamp: new Date().toISOString(), client: '', details: { sessionId, reason } }), undefined, record => this.vault.redactProtected(record), () => this.vault.protectionGeneration());
   private config: CorpGateConfig;
   private adminAccess: AdminAccess;
   private startTime = Date.now();
@@ -150,7 +150,7 @@ export class CorpGateProxyServer {
     const sessionId = this.sessionResolver.resolveSessionId(req, clientName);
     const incomingUrl = req.url;
     const started = new Date().toISOString();
-    let responseEvidence = new ResponseChangeEvidence([], text => this.vault.projectProtectedText(text));
+    let responseEvidence = new ResponseChangeEvidence([], text => this.vault.projectProtectedText(text), () => this.vault.protectionGeneration());
     const responseProjection = new ProtectedResponseProjection(this.vault.snapshot().diagnostics, responseEvidence);
     const call = this.runtime.begin({ id: txId, sessionId, timestamp: started, request: { method: req.method, url: incomingUrl, headers: req.headers as Record<string, string>, body: req.body, client: clientName }, interceptedSecrets: [], responseChanges: responseEvidence.snapshot() }, responseProjection);
     const retain = call.current;
@@ -178,15 +178,24 @@ export class CorpGateProxyServer {
     if (reqCtx.body !== undefined && reqCtx.body !== null) {
       const maskStart = performance.now();
       try {
-        const mapped = this.payloadCodec.request(reqCtx.body, reqCtx.url, text => {
-          const remaining = this.vault.maskManualText(text).replace(/\$\$\{<[A-Z0-9_]+>\}/g, ' ');
-          this.patternEngine.scanAndAutoDetect(remaining, (match, type, prefix) => this.vault.registerAutoDetectedSecret(match, type, prefix));
-          if (retain()) this.checkAndRecord(text, clientName, interceptedSecrets, 'outbound');
-          return this.vault.maskOutboundText(text);
-        });
+        this.vault.beginAutoTouchBatch();
+        let mapped: unknown;
+        try {
+          mapped = this.payloadCodec.request(reqCtx.body, reqCtx.url, text => {
+            const remaining = this.vault.maskManualText(text).replace(/\$\$\{<[A-Z0-9_]+>\}/g, ' ');
+            this.patternEngine.scanAndAutoDetect(remaining, (match, type, prefix) => this.vault.registerAutoDetectedSecret(match, type, prefix));
+            const leafSeen = retain() ? new Set<string>() : undefined;
+            return this.vault.maskOutboundText(text, leafSeen ? s => {
+              if (leafSeen.has(s.key)) return;
+              leafSeen.add(s.key);
+              this.recordInterception('outbound', clientName, s);
+              interceptedSecrets.push({ key: s.key, alias: s.alias, realValue: s.realValue, representations: this.vault.getSecretRepresentations(s), count: 1, direction: 'outbound' });
+            } : undefined);
+          });
+        } finally { this.vault.flushAutoTouchBatch(); }
         maskedBody = typeof mapped === 'string' ? mapped : JSON.stringify(mapped);
-        inbound = this.vault.snapshot();
-        responseEvidence = new ResponseChangeEvidence(inbound.getInboundReplacements(), inbound.diagnostics.project); responseProjection.bind(inbound.diagnostics, responseEvidence);
+        const nextInbound = this.vault.snapshot();
+        if (nextInbound !== inbound) { inbound = nextInbound; responseEvidence = new ResponseChangeEvidence(inbound.getInboundReplacements(), inbound.diagnostics.project); responseProjection.bind(inbound.diagnostics, responseEvidence); }
         maskedBody = await this.hookManager.runAfterOutboundMask(maskedBody, reqCtx);
         signal.throwIfAborted();
       } finally { timer.markMask(maskStart); }

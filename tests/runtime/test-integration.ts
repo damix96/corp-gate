@@ -95,12 +95,25 @@ class RuntimeIntegrationTests {
       await direct.close();
       await launcher.stop();
       assert.equal(await launcher.status(), undefined);
-      console.log('PASS integration: stdio first start, two bridge clients/one runtime, HTTP auth, initialize instructions, live catalog, stable-token proxy roundtrip, client-independent lifetime');
+      const directPortProbe = createServer();
+      await new Promise<void>(resolve => directPortProbe.listen(0, '127.0.0.1', resolve));
+      const directPort = (directPortProbe.address() as { port: number }).port;
+      await new Promise<void>(resolve => directPortProbe.close(() => resolve()));
+      const directSettings = new RuntimeSettings({ dataDir: path.join(root, 'direct-data'), port: directPort });
+      const directLauncher = new RuntimeLauncher(directSettings);
+      try {
+        const directIdentity = await directLauncher.ensure();
+        assert.equal(directIdentity.state, 'ready');
+        assert.notEqual(directIdentity.pid, process.pid);
+        assert.equal(await directLauncher.stop(), true);
+        assert.equal(await directLauncher.status(), undefined);
+      } finally { await directLauncher.stop().catch(() => {}); }
+      console.log('PASS integration: stdio first start, two bridge clients/one runtime, HTTP auth, initialize instructions, live catalog, stable-token proxy roundtrip, client-independent lifetime, direct detached launch');
     } finally {
       await Promise.allSettled(clients.map(client => client.close()));
       await launcher.stop().catch(() => {});
       await new Promise<void>(resolve => upstream.close(() => resolve()));
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   };
 }

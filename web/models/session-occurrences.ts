@@ -1,6 +1,6 @@
 import type { SessionStep } from '../stores/types.js';
 import { SessionAliases } from './session-aliases.js';
-import { SessionPayload, type TextField } from './session-payload.js';
+import { SessionPayload, type SessionMessage, type TextField } from './session-payload.js';
 import type { FragmentRange } from './session-fragments.js';
 
 export interface OccurrenceField extends TextField { matches: FragmentRange[]; }
@@ -16,12 +16,14 @@ export class SessionOccurrences {
     const messages = SessionPayload.messages(body);
     const { turns } = SessionPayload.turns(messages);
     const result: OccurrenceTurn[] = turns.length ? turns.map((turn, i) => ({ id: turn.id, index: turn.index, request: [], response: [], latest: i === turns.length - 1 })) : [{ id: 'unbound', request: [], response: [], latest: true }];
+    const messageTurn = new Map<SessionMessage, number>();
+    turns.forEach((turn, i) => turn.messages.forEach(message => messageTurn.set(message, i)));
     for (const field of SessionOccurrences.fields(body, aliases)) {
       const message = messages.find(item => {
         const prefix = item.id.startsWith('items[') ? `request${item.id.slice(5)}` : `request.${item.id}`;
         return item.id === 'message' || field.path === prefix || field.path.startsWith(`${prefix}.`) || field.path.startsWith(`${prefix}[`);
       });
-      const turnIndex = message ? turns.findIndex(turn => turn.messages.includes(message)) : -1;
+      const turnIndex = message ? (messageTurn.get(message) ?? -1) : -1;
       const target = result[Math.max(0, turnIndex)]!;
       if (turnIndex >= 0 && message?.role !== 'user') target.response.push(field); else target.request.push(field);
     }

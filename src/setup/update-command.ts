@@ -3,6 +3,7 @@ import os from 'node:os';
 import { RuntimeArguments } from '../runtime/arguments.js';
 import { RuntimeClient } from '../runtime/client.js';
 import { RuntimeLauncher } from '../runtime/launcher.js';
+import { HostLaunch } from '../runtime/host-launch.js';
 import { RuntimeSettings } from '../runtime/settings.js';
 import { AutostartInstaller } from './autostart.js';
 import { InitIntegrations } from './init-integrations.js';
@@ -30,10 +31,11 @@ export class UpdateCommand {
 
   public run = async (args?: RuntimeArguments): Promise<UpdateReport> => {
     const json = Boolean(args?.values.json);
+    const viaScheduler = Boolean(args?.values['via-scheduler']);
     const homeDir = this.deps.homeDir ?? os.homedir();
     const env = this.deps.env ?? process.env;
     const client = this.deps.client ?? new RuntimeClient(this.settings);
-    const launcher = this.deps.launcher ?? new RuntimeLauncher(this.settings);
+    const launcher = this.deps.launcher ?? new RuntimeLauncher(this.settings, new HostLaunch(this.settings, viaScheduler).start, process.platform, viaScheduler);
     const autostart = this.deps.autostart ?? new AutostartInstaller(this.settings, undefined, process.platform, env, homeDir);
     const integrations = this.deps.integrations ?? new InitIntegrations({ settings: this.settings, homeDir, env });
     const current = await client.inspect().catch(() => undefined);
