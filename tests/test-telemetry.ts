@@ -19,9 +19,11 @@ export class TelemetryTestRunner {
     );
   }
 
+  private releasePending: (() => void) | null = null;
   private setupMock = (): void => {
     this.mockApp.post('/v1/chat/completions', async (req, reply) => {
       const body = req.body as any;
+      if (body.messages?.[0]?.content?.includes('hold')) await new Promise<void>(resolve => { this.releasePending = resolve; });
       return reply.send({ id: 'cmpl-123', choices: [{ message: { content: 'Echo ' + body.messages[0].content } }] });
     });
   };
@@ -41,7 +43,34 @@ export class TelemetryTestRunner {
     this.vault.setManualSecret('TELEMETRY_KEY', 'telemetry_secret_val_999');
 
     const abortCtrl = new AbortController();
-    const sseResPromise = fetch(baseUrl + '/api/events', { headers: authHeaders, signal: abortCtrl.signal }).catch(() => null);
+    let seenPendingMasked = false;
+    let resolveStarted!: () => void;
+    const startedPromise = new Promise<void>(resolve => { resolveStarted = resolve; });
+    const sseRes = await fetch(baseUrl + '/api/events', { headers: authHeaders, signal: abortCtrl.signal });
+    const sseLoop = (async () => {
+      const reader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        if (buf.includes('"type":"request_started"') && buf.includes('sess-pending')) { resolveStarted(); break; }
+      }
+    })().catch(() => {});
+
+    const pendingReq = fetch(baseUrl + '/opencode/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-session-id': 'sess-pending' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hold telemetry_secret_val_999' }] }),
+    });
+    await startedPromise;
+    const pendingSteps = (await (await fetch(baseUrl + '/api/interface/sessions/sess-pending', { method: 'POST', headers: { ...authHeaders, 'x-corpgate-display': 'original' } })).json()) as any[];
+    seenPendingMasked = Boolean(pendingSteps[0]?.maskedPrompt?.includes('$${<TELEMETRY_KEY>}') && pendingSteps[0]?.interceptedSecrets?.length);
+    this.releasePending?.();
+    const pendingRes = await pendingReq;
+    if (!pendingRes.ok || !seenPendingMasked) throw new Error('Expected maskedPrompt on request_started while pending');
+    await sseLoop;
 
     const triggerRes = await fetch(baseUrl + '/opencode/v1/chat/completions', {
       method: 'POST',

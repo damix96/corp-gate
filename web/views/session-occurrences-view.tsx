@@ -16,6 +16,10 @@ export const SessionOccurrencesView = ({ step, aliases, full, newest }: { step: 
   const finalFields = SessionOccurrences.fields(responseBody, aliases, 'response');
   const visibleFinal = visibleOccurrenceFields(finalFields, full);
   const pending = step.state === 'active' || step.responseChanges?.status === 'pending';
+  const responseStatus = Number(SessionPayload.object(step.response).status ?? step.status ?? 0);
+  const isHttpError = !pending && responseStatus >= 400;
+  const errorFields = isHttpError && !visibleFinal.length && responseBody != null ? visibleOccurrenceFields(finalFields, true) : [];
+  const safeResponse = responseBody != null ? SessionPayload.safe(responseBody) : undefined;
   const evidence = SessionFragments.restorations(step.responseChanges?.version === 1 ? step.responseChanges.items || [] : []);
   const restored = evidence.windows.reduce((sum, window) => sum + window.matches.length, 0);
   const ordered = SessionOccurrences.ordered(turns, newest);
@@ -35,14 +39,15 @@ export const SessionOccurrencesView = ({ step, aliases, full, newest }: { step: 
         </Stack>
       </Paper> : <Paper key={side} withBorder p="md" miw={0} data-occurrence-side="response">
         <Stack gap="sm">
-          <Group gap="xs"><Text fw={700}>{t('occurrences.response')}{turn.index !== undefined ? ` ${turn.index}` : ''}</Text><Tooltip label={t('occurrences.count')}><Badge size="sm" variant="light" color="gray">{count(turn.response) + (turn.latest ? count(finalFields) + restored : 0)}</Badge></Tooltip></Group>
+          <Group gap="xs"><Text fw={700}>{t('occurrences.response')}{turn.index !== undefined ? ` ${turn.index}` : ''}</Text><Tooltip label={t('occurrences.count')}><Badge size="sm" variant="light" color="gray">{count(turn.response) + (turn.latest ? count(finalFields) + restored : 0)}</Badge></Tooltip>{turn.latest && isHttpError && <Badge size="sm" variant="light" color="red">HTTP {responseStatus}</Badge>}</Group>
           {visibleHistory.length > 0 && <><Text size="xs" c="dimmed">{t('occurrences.history')}</Text><OccurrenceLines fields={turn.response} secretsMap={aliases.entries} full={full} /></>}
           {turn.latest && <>
             {pending && <Text role="status">{t('exchange.incomingResponse')}</Text>}
             {visibleFinal.length > 0 && <><Text size="xs" c="dimmed">{t('occurrences.savedResponse')}</Text><OccurrenceLines fields={finalFields} secretsMap={aliases.entries} full={full} /></>}
-            {full && !visibleFinal.length && !visibleHistory.length && responseBody != null && <Paper withBorder radius="sm" p="sm" bg="dark.8" miw={0}><Code block fz="xs">{JSON.stringify(SessionPayload.safe(responseBody), null, 2)}</Code></Paper>}
+            {!visibleFinal.length && errorFields.length > 0 && <><Text size="xs" c="dimmed">{t('occurrences.savedResponse')}</Text><OccurrenceLines fields={finalFields} secretsMap={aliases.entries} full /></>}
+            {!visibleFinal.length && !errorFields.length && (isHttpError || full && !visibleHistory.length) && safeResponse != null && <Paper withBorder radius="sm" p="sm" bg="dark.8" miw={0}><Code block fz="xs">{typeof safeResponse === 'string' ? safeResponse : JSON.stringify(safeResponse, null, 2)}</Code></Paper>}
             {full && restored > 0 && <Text size="xs" c="dimmed">{t('sessionView.restoration')}</Text>}
-            <RestorationView step={step} plain hideEmpty={pending || count(turn.response) + count(finalFields) > 0 || (full && (visibleFinal.length > 0 || responseBody != null))} />
+            <RestorationView step={step} plain hideEmpty={pending || isHttpError || count(turn.response) + count(finalFields) > 0 || (full && (visibleFinal.length > 0 || responseBody != null))} />
           </>}
           {!turn.latest && !count(turn.response) && !full && <Text size="sm" c="dimmed">{t('occurrences.none')}</Text>}
         </Stack>

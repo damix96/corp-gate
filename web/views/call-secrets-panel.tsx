@@ -7,7 +7,7 @@ import { SecretTokenBadge } from './secret-token-badge.js';
 export const CallSecretsPanel = ({ entries, available, onCycle, activeCycle }: { entries: SessionAlias[]; available: boolean; onCycle?: (alias: string) => boolean; activeCycle?: { alias: string; index: number; total: number } | null }) => {
   const { t } = useLocale();
   const sorted = SessionAliases.frequency(entries);
-  return <Paper pos="sticky" top={{ base: 112, sm: 64 }} bg="dark.7" withBorder p="xs" radius="sm" styles={{ root: { zIndex: 10 } }} miw={0} role="region" aria-label={t('callSecrets.ariaLabel')}>
+  return <Paper pos="sticky" top={{ base: 112, sm: 64 }} bg="dark.7" withBorder p="xs" radius="sm" styles={{ root: { zIndex: 10 } }} miw={0} role="region" aria-label={t('callSecrets.ariaLabel')} data-substitution-header>
     <Stack gap={4} miw={0}>
       <Group justify="space-between" wrap="nowrap" gap={6}><Group gap={6} wrap="nowrap"><Text size="xs" fw={600}>{t('callSecrets.heading')}</Text><Text size="xs" c="dimmed" data-substitution-total aria-label={`${t('callSecrets.uniqueTitle')}: ${available ? entries.length : '—'}`}>{available ? entries.length : '—'}</Text></Group><Text size="xs" c="dimmed">{t('sessionView.listScope')}</Text></Group>
       {!available && <Text size="xs">{t('exchange.notSaved')}</Text>}

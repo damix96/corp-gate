@@ -173,7 +173,7 @@ export class CorpGateProxyServer {
       lastRecord = { ...transaction, responseChanges: responseEvidence.snapshot(), timestamp: started, request: { ...transaction.request, url: incomingUrl } };
       call.update(lastRecord);
     };
-    this.eventBroadcaster.broadcast({ id: txId + '-start', type: 'request_started', timestamp: new Date().toISOString(), client: clientName, details: { sessionId, transactionId: txId, endpoint: req.url } });
+
 
     const headers: Record<string, string> = {};
     for (const [key, val] of Object.entries(req.headers)) {
@@ -181,14 +181,14 @@ export class CorpGateProxyServer {
       if (lower !== 'host' && lower !== 'content-length' && val !== undefined) headers[key] = Array.isArray(val) ? val[0] : val;
     }
 
-    let reqCtx: RequestContext = { method: req.method, url: req.url, headers, body: req.body, client: clientName };
+    let reqCtx: RequestContext = { method: req.method, url: req.url, headers, body: req.body, client: clientName }; let maskedBody: string | undefined = undefined;
     try {
     reqCtx = await this.hookManager.runBeforeOutboundRequest(reqCtx);
     signal.throwIfAborted();
 
     let inbound = this.vault.snapshot();
     responseEvidence = new ResponseChangeEvidence(inbound.getInboundReplacements(), inbound.diagnostics.project); responseProjection.bind(inbound.diagnostics, responseEvidence);
-    let maskedBody: string | undefined = undefined;
+
     if (reqCtx.body !== undefined && reqCtx.body !== null) {
       const mapped = this.payloadCodec.request(reqCtx.body, reqCtx.url, text => {
         const remaining = this.vault.maskManualText(text).replace(/\$\$\{<[A-Z0-9_]+>\}/g, ' ');
@@ -206,6 +206,7 @@ export class CorpGateProxyServer {
     if (maskedBody !== undefined && !reqCtx.headers['content-type']) reqCtx.headers['content-type'] = 'application/json';
 
     record({ id: txId, sessionId, timestamp: started, request: reqCtx, maskedPrompt: maskedBody, interceptedSecrets });
+    this.eventBroadcaster.broadcast({ id: txId + '-start', type: 'request_started', timestamp: new Date().toISOString(), client: clientName, details: { sessionId, transactionId: txId, endpoint: incomingUrl } });
     const upstream = this.getUpstreamSettings();
     const route = this.sessionResolver.resolveRoute(reqCtx.url, upstream, undefined, this.config.targetApiBase);
     const routePath = reqCtx.url.split('?')[0]; const matchedRoute = upstream.routes.find(r => routePath === '/' + r.prefix || routePath.startsWith('/' + r.prefix + '/')) ?? (routePath === '/zen' || routePath.startsWith('/zen/') ? upstream.routes.find(r => r.id === 'opencode') : undefined); const proxy = matchedRoute ? { proxyMode: matchedRoute.proxy_mode ?? 'direct', httpProxy: matchedRoute.http_proxy ?? '', httpsProxy: matchedRoute.https_proxy ?? '', noProxy: matchedRoute.no_proxy ?? '' } : undefined;
@@ -287,7 +288,7 @@ export class CorpGateProxyServer {
     } catch (error) {
       const status = Number((error as { statusCode?: number }).statusCode) || 500;
       responseEvidence.finish('interrupted');
-      record({ id: txId, sessionId, timestamp: started, request: reqCtx, interceptedSecrets, response: { status: reply.raw.destroyed ? 499 : status, headers: {}, body: { error: status === 404 ? (error as Error).message : 'Gateway request failed' }, isStream: false, client: clientName }, latencyMs: Math.round(performance.now() - startPerf) });
+      record({ id: txId, sessionId, timestamp: started, request: reqCtx, maskedPrompt: maskedBody, interceptedSecrets, response: { status: reply.raw.destroyed ? 499 : status, headers: {}, body: { error: status === 404 ? (error as Error).message : 'Gateway request failed' }, isStream: false, client: clientName }, latencyMs: Math.round(performance.now() - startPerf) });
       if (status === 404 && !reply.sent) { reply.status(404).send({ error: (error as Error).message }); return; }
       throw error;
     } finally {

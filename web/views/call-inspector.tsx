@@ -17,6 +17,7 @@ export const CallInspector = () => {
   const nav = useNavigation();
   const overview = useOverview();
   const step = overview.step;
+  const inspectorRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [cycle, setCycle] = useState<{ alias: string; index: number; total: number; target: HTMLElement | null } | null>(null);
   const aliases = useMemo(() => new SessionAliases(step || { timestamp: '' }), [step]);
@@ -25,6 +26,7 @@ export const CallInspector = () => {
   if (!step) return <Card withBorder p="lg" w="100%"><Text role="status">{t(overview.loading ? 'sessionView.loading' : 'exchange.savedContentUnavailable')}</Text></Card>;
   const active = step.state === 'active' || step.responseChanges?.status === 'pending';
   const status = SessionPayload.object(step.response).status ?? step.status;
+  const statusCode = Number(status);
   const identity = step.sessionId || overview.displayedSession || '—';
   const masked = SessionPayload.parse(step.maskedPrompt);
   const handleCycle = (alias: string): boolean => {
@@ -32,7 +34,14 @@ export const CallInspector = () => {
     if (!container) return false;
     const matches = Array.from(container.querySelectorAll<HTMLElement>('[data-inline-token]')).filter(el => el.dataset.inlineToken === alias);
     if (!matches.length) return false;
-    const nextIndex = cycle && cycle.alias === alias ? (cycle.index + 1) % matches.length : 0;
+    const headerRect = inspectorRef.current?.querySelector<HTMLElement>('[data-substitution-header]')?.getBoundingClientRect();
+    const stickyBottom = headerRect && (headerRect.height > 0 || headerRect.bottom > 0) ? headerRect.bottom + 8 : 120;
+    const viewportBottom = (typeof window !== 'undefined' ? window.innerHeight : 800) - 16;
+    const currentIndex = cycle && cycle.alias === alias && cycle.target ? matches.indexOf(cycle.target) : -1;
+    const currentRect = currentIndex >= 0 ? matches[currentIndex].getBoundingClientRect() : null;
+    const inViewport = currentRect !== null && currentRect.bottom > stickyBottom && currentRect.top < viewportBottom;
+    const firstBelow = matches.findIndex(el => el.getBoundingClientRect().top >= stickyBottom - 4);
+    const nextIndex = inViewport ? (currentIndex + 1) % matches.length : (firstBelow >= 0 ? firstBelow : 0);
     const target = matches[nextIndex];
     setCycle({ alias, index: nextIndex, total: matches.length, target });
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
@@ -40,14 +49,14 @@ export const CallInspector = () => {
     target.focus({ preventScroll: true });
     return true;
   };
-  return <Stack gap="md" w="100%" miw={0} aria-busy={overview.loading} data-session-inspector="occurrences-v2">
+  return <Stack ref={inspectorRef} gap="md" w="100%" miw={0} aria-busy={overview.loading} data-session-inspector="occurrences-v2">
     <Group justify="space-between" align="center" gap="xs">
       <Group gap={6} wrap="nowrap" miw={0}>
         <Tooltip label={identity}><Text size="xs" c="dimmed" lineClamp={1}>{t('callHeader.session')} · {identity.slice(0, 24)}{identity.length > 24 ? '…' : ''}</Text></Tooltip>
         <CopyButton value={identity}>{({ copied, copy }) => <ActionIcon disabled={overview.loading} size="sm" variant="subtle" onClick={copy} aria-label={t('callHeader.copySessionId')}>{copied ? <Check size={14} /> : <Copy size={14} />}</ActionIcon>}</CopyButton>
         <Tooltip multiline w={320} label={t('occurrences.scope')}><ActionIcon size="sm" variant="subtle" color="gray" aria-label={t('occurrences.scopeLabel')}><Info size={15} /></ActionIcon></Tooltip>
       </Group>
-      <Group gap="xs">{overview.loading ? <Text size="xs" c="dimmed" role="status">{t('sessionView.loadingPrevious')}</Text> : <RelativeTime timestamp={step.timestamp} />}{active && <Badge size="sm">{t('callHeader.executing')}</Badge>}{nav.mode === 'advanced' && Boolean(status) && <Badge color={Number(status) >= 400 ? 'red' : 'gray'} variant="light">HTTP {String(status)}</Badge>}</Group>
+      <Group gap="xs">{overview.loading ? <Text size="xs" c="dimmed" role="status">{t('sessionView.loadingPrevious')}</Text> : <RelativeTime timestamp={step.timestamp} />}{active && <Badge size="sm">{t('callHeader.executing')}</Badge>}{Boolean(status) && (statusCode >= 400 || nav.mode === 'advanced') && <Badge color={statusCode >= 400 ? 'red' : 'gray'} variant="light">HTTP {String(status)}</Badge>}</Group>
     </Group>
     <Group justify="space-between" gap="xs" inert={overview.loading ? true : undefined}>
       {nav.mode === 'advanced' && <SegmentedControl size="xs" value={mode} onChange={v => overviewStore.setContentMode(v as 'changes' | 'full' | 'json')} data={[{ value: 'changes', label: t('exchange.modeChanges') }, { value: 'full', label: t('exchange.modeFull') }, { value: 'json', label: t('sessionView.technical') }]} aria-label={t('exchange.viewModesAria')} />}

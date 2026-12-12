@@ -140,3 +140,52 @@ test('overview: unredacted protected values, hover tooltip, sticky header, click
   await preview.waitFor({ state: 'hidden' });
   assert.equal(await h.page.getByRole('alert').count(), 0);
 }));
+
+test('overview: viewport-aware click-to-scroll and HTTP 422 raw error display in Simple mode', async () => withHarness(async h => {
+  h.seedRoute('anthropic', 'Anthropic', 'anthropic', 'https://api.anthropic.com');
+  h.seedSecret('VP_KEY', 'vp-real-secret');
+  const filler = Array.from({ length: 40 }, (_, i) => `filler-line-${i}`).join('\n');
+  h.seedTransaction(tx({
+    id: 't_vp', sid: 'sess-vp', status: 422,
+    body: { messages: [{ role: 'user', content: 'top vp-real-secret\n' + filler }, { role: 'assistant', content: 'mid\n' + filler }, { role: 'user', content: 'bottom vp-real-secret\n' + filler }] },
+    masked: { messages: [{ role: 'user', content: 'top $${<VP_KEY>}\n' + filler }, { role: 'assistant', content: 'mid\n' + filler }, { role: 'user', content: 'bottom $${<VP_KEY>}\n' + filler }] },
+    res: 'Unprocessable Entity',
+    secrets: [{ key: 'VP_KEY', alias: '$${<VP_KEY>}', realValue: 'vp-real-secret', count: 2 }]
+  }));
+}, async h => {
+  await h.host.app.inject({ method: 'POST', url: '/api/workspace', headers: h.adminHeaders(), payload: { visible: ['anthropic'], selected: 'anthropic' } });
+  await h.open('/dashboard#overview');
+  const list = h.page.locator('[aria-label="Сессии"], [aria-label="Sessions"]');
+  await list.getByRole('button', { name: /sess-vp/ }).click();
+  const inspector = h.page.locator('[data-session-inspector]');
+  await inspector.waitFor();
+  assert.equal(await inspector.getByText('HTTP 422', { exact: true }).count(), 2);
+  const responseSide = inspector.locator('[data-occurrence-side="response"]').first();
+  await responseSide.getByText('Unprocessable Entity', { exact: true }).waitFor();
+  assert.equal(await responseSide.getByText('Response did not undergo substitution restoration.').count(), 0);
+  const panel = h.page.getByRole('region', { name: 'Substitutions in request' });
+  const summaryChip = panel.locator('[data-substitution-alias="$${<VP_KEY>}"]');
+  await h.page.locator('label').filter({ hasText: /^Advanced$/ }).click();
+  await h.page.waitForFunction(() => localStorage.getItem('corpgate.interface-mode') === 'advanced');
+  await inspector.locator('label').filter({ hasText: /^Full text$/ }).click();
+  await summaryChip.click();
+  assert.equal(await summaryChip.locator('[data-substitution-cycle]').innerText(), '1/2');
+  await summaryChip.click();
+  assert.equal(await summaryChip.locator('[data-substitution-cycle]').innerText(), '2/2');
+  await h.page.evaluate(() => window.scrollTo(0, 0));
+  await h.page.waitForFunction(() => window.scrollY === 0);
+  await summaryChip.click();
+  assert.equal(await summaryChip.locator('[data-substitution-cycle]').innerText(), '1/2');
+  const scrollPastFirst = await h.page.evaluate(() => {
+    const header = document.querySelector('[data-substitution-header]')?.getBoundingClientRect().bottom ?? 120;
+    const first = document.querySelectorAll('[data-session-content] [data-inline-token="$${<VP_KEY>}"]')[0];
+    return window.scrollY + first.getBoundingClientRect().bottom - header + 20;
+  });
+  await h.page.evaluate(y => window.scrollTo(0, y), scrollPastFirst);
+  await summaryChip.click();
+  assert.equal(await summaryChip.locator('[data-substitution-cycle]').innerText(), '2/2');
+  const scrollPastAll = await h.page.evaluate(() => document.body.scrollHeight);
+  await h.page.evaluate(y => window.scrollTo(0, y), scrollPastAll);
+  await summaryChip.click();
+  assert.equal(await summaryChip.locator('[data-substitution-cycle]').innerText(), '1/2');
+}));
