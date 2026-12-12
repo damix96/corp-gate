@@ -7,7 +7,7 @@ class PublicExporter {
   whitelist = [
     'src', 'web', 'tests', 'scripts', 'docs', 'skills/corp-gate', '.github/workflows',
     'README.md', 'LICENSE', 'CHANGELOG.md', 'package.json', 'package-lock.json',
-    'tsconfig.json', 'tsconfig.build.json', 'vite.config.ts', '.gitignore',
+    'tsconfig.json', 'tsconfig.build.json', 'vite.config.ts', '.gitignore', 'google11883765021d8fe3.html',
   ];
 
   resolveOutput = () => {
