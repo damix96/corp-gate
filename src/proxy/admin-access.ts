@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 export interface SecretInputAuthHooks {
@@ -9,20 +9,52 @@ export interface SecretInputAuthHooks {
 export class AdminAccess {
   private static cookieName = 'cg_session';
   private static maxAgeSeconds = 2592000;
-  private sessionToken = randomBytes(32).toString('base64url');
+  private static ticketTtlMs = 300_000;
+  private static maxTickets = 64;
+  private sessionToken: string;
   private adminToken: string;
+  private tickets = new Map<string, number>();
 
-  constructor(private host: string, adminToken?: string, private secretInput?: SecretInputAuthHooks) {
+  constructor(private host: string, adminToken?: string, private secretInput?: SecretInputAuthHooks, private now = Date.now) {
     this.adminToken = adminToken || randomBytes(32).toString('hex');
+    this.sessionToken = createHmac('sha256', this.adminToken).update('cg_session').digest('base64url');
   }
 
   public getAdminToken = (): string => this.adminToken;
+
+  public issueDashboardTicket = (): string => {
+    this.pruneTickets();
+    while (this.tickets.size >= AdminAccess.maxTickets) {
+      const oldest = this.tickets.keys().next().value;
+      if (!oldest) break;
+      this.tickets.delete(oldest);
+    }
+    const ticket = randomBytes(32).toString('base64url');
+    this.tickets.set(ticket, this.now() + AdminAccess.ticketTtlMs);
+    return ticket;
+  };
 
   public install = (app: FastifyInstance): void => {
     app.addHook('onRequest', async (request, reply) => {
       const parsed = this.parseUrl(request.url);
       const pathname = parsed.pathname;
       if (request.method === 'GET' && (pathname === '/' || pathname === '/dashboard')) {
+        const ticket = parsed.searchParams.get('ticket');
+        if (ticket !== null) {
+          if (!this.allowed(request, true)) {
+            await reply.code(403).send({ error: 'Administrative API accepts requests from its own origin only' });
+            return;
+          }
+          if (!this.consumeTicket(ticket)) {
+            await reply.code(401).send({ error: 'Invalid or expired dashboard ticket' });
+            return;
+          }
+          this.issueSession(reply);
+          parsed.searchParams.delete('ticket');
+          const location = pathname + (parsed.searchParams.size ? '?' + parsed.searchParams.toString() : '');
+          await reply.code(302).header('location', location).send();
+          return;
+        }
         const token = parsed.searchParams.get('token');
         if (token !== null) {
           if (!this.allowed(request)) {
@@ -102,6 +134,20 @@ export class AdminAccess {
     reply.header('set-cookie', `${AdminAccess.cookieName}=${this.sessionToken}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${AdminAccess.maxAgeSeconds}`);
   };
 
+  private pruneTickets = (): void => {
+    const now = this.now();
+    for (const [ticket, expiresAt] of this.tickets) if (expiresAt <= now) this.tickets.delete(ticket);
+  };
+
+  private consumeTicket = (candidate: string): boolean => {
+    this.pruneTickets();
+    if (!candidate) return false;
+    const expiresAt = this.tickets.get(candidate);
+    if (expiresAt === undefined) return false;
+    this.tickets.delete(candidate);
+    return expiresAt > this.now();
+  };
+
   private parseUrl = (rawUrl: string): URL => {
     try { return new URL(rawUrl, 'http://localhost'); }
     catch { return new URL('http://localhost/'); }
@@ -113,7 +159,7 @@ export class AdminAccess {
     callback(null, { origin });
   };
 
-  private allowed = (request: FastifyRequest): boolean => {
+  private allowed = (request: FastifyRequest, allowTopLevelNav = false): boolean => {
     try {
       const address = new URL(request.protocol + '://' + request.headers.host);
       const localAddress = request.raw.socket.localAddress?.replace(/^::ffff:/, '');
@@ -122,7 +168,8 @@ export class AdminAccess {
       const port = Number(address.port || (address.protocol === 'https:' ? 443 : 80));
       if (request.raw.socket.localPort && port !== request.raw.socket.localPort) return false;
       const site = request.headers['sec-fetch-site'];
-      if (site && site !== 'same-origin' && site !== 'none') return false;
+      const isTopLevelDocNav = allowTopLevelNav && request.method === 'GET' && request.headers['sec-fetch-mode'] === 'navigate' && request.headers['sec-fetch-dest'] === 'document';
+      if (site && site !== 'same-origin' && site !== 'none' && !(isTopLevelDocNav && site === 'cross-site')) return false;
       const origin = request.headers.origin;
       if (!origin) return true;
       const source = new URL(origin);

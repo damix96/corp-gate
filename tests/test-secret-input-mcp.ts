@@ -101,6 +101,33 @@ try {
   await call(clients[0], 'corpgate_cancel_secret_input', { requestId: upsertView.requestId });
   assert.equal(saved.get('FIRST'), original);
   for (const sensitive of [original, encodeURIComponent(original), Buffer.from(original).toString('base64')]) assert.equal(JSON.stringify(transcript).includes(sensitive), false);
+
+  const rawTicket = 'McpTicketValue_1234567890';
+  const failInput = new SecretInputManager({
+    inspect: (_operation, names) => names.map(name => ({ name, expectedRevision: null })),
+    commit: async (_operation, values) => ({ variables: values.map(entry => ({ name: entry.name, token: '$${<' + entry.name + '>}' })) }),
+  }, new SecretInputBrowser('win32', async () => ({ ok: false, reason: `spawn ENOENT ticket=${rawTicket}`, code: 'ENOENT' })), Date.now, undefined, () => rawTicket);
+  const failServer = new VaultCatalogServer(provider, '0.2.0-test', { manager: failInput, origin: 'http://127.0.0.1:12345' });
+  const failClient = new Client({ name: 'input-fail', version: 'test' });
+  const [failClientTransport, failServerTransport] = InMemoryTransport.createLinkedPair();
+  await failServer.connect(failServerTransport);
+  await failClient.connect(failClientTransport);
+  try {
+    const failedDash = await failClient.callTool({ name: 'corpgate_open_dashboard', arguments: { tab: 'rules' } });
+    const dashContent = failedDash.structuredContent as { url: string; launch: string; launchError?: string };
+    assert.equal(dashContent.launch, 'unavailable');
+    assert.equal(dashContent.url, `http://127.0.0.1:12345/?ticket=${rawTicket}#rules`);
+    assert.match(dashContent.launchError || '', /spawn ENOENT ticket=\[REDACTED\]/);
+    assert.equal(dashContent.launchError?.includes(rawTicket), false);
+    const failedReq = await failClient.callTool({ name: 'corpgate_request_secret_input', arguments: { operation: 'set', names: ['FAIL_MCP'], idempotencyKey: randomUUID() } });
+    const reqContent = failedReq.structuredContent as SecretInputView;
+    assert.equal(reqContent.launch, 'unavailable');
+    assert.match(reqContent.launchError || '', /spawn ENOENT ticket=\[REDACTED\]/);
+  } finally {
+    await failClient.close();
+    await failServer.mcp.close();
+    await failInput.close();
+  }
   console.log('Secret input official SDK/two clients/metadata catalog PASS');
 } finally {
   await Promise.all(clients.map(client => client.close()));

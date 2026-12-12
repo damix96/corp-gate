@@ -19,9 +19,8 @@ export class InitEndpointApplier {
     this.platform = options.platform ?? process.platform;
   }
 
-  public apply = async (endpoints: DiscoveredEndpoint[]): Promise<AppliedEndpointResult[]> => {
+  public apply = async (endpoints: DiscoveredEndpoint[], backedUp = new Map<string, string>()): Promise<AppliedEndpointResult[]> => {
     const routes = await this.fetchRoutes();
-    const backedUp = new Map<string, string>();
     const results: AppliedEndpointResult[] = [];
     for (const endpoint of endpoints) {
       const route = await this.ensureRoute(endpoint, routes);

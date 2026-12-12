@@ -8,9 +8,10 @@ import { RuntimeIdentity, RuntimeIdentitySchema, RuntimeProof } from './identity
 import { RuntimeCredentials } from './credentials.js';
 import { RuntimeListener } from './listener.js';
 import { RuntimeDeadline, RuntimeDrainTimeout } from './deadline.js';
+import { RuntimeLogger } from './logger.js';
 
 export interface RuntimeEndpoint { register: () => void; close: () => Promise<void> }
-export type RuntimeEndpointFactory = (app: FastifyInstance, vault: VaultStore, options: { host: string; port: number; mcpToken: string; version: string }) => RuntimeEndpoint;
+export type RuntimeEndpointFactory = (app: FastifyInstance, vault: VaultStore, options: { host: string; port: number; mcpToken: string; version: string; logger: RuntimeLogger }) => RuntimeEndpoint;
 
 export class CorpGateRuntime {
   private identity: RuntimeIdentity;
@@ -26,7 +27,7 @@ export class CorpGateRuntime {
   private stopRequested = false;
   private started = false;
 
-  constructor(public settings: RuntimeSettings, private endpointFactory: RuntimeEndpointFactory) {
+  constructor(public settings: RuntimeSettings, private endpointFactory: RuntimeEndpointFactory, private logger = new RuntimeLogger(settings.logPath)) {
     this.identity = RuntimeIdentitySchema.parse({ product: 'corp-gate', runtimeProtocol: 1, version: settings.version, instanceId: randomUUID(), startedAt: Date.now(), pid: process.pid, port: settings.port, state: 'starting' });
     this.credentials = new RuntimeCredentials(settings);
     this.listener = new RuntimeListener(settings, this.identity, this.controlToken, this.close);
@@ -48,13 +49,14 @@ export class CorpGateRuntime {
     if (this.stopRequested) throw new Error('Runtime startup was cancelled');
     this.database = new VaultDatabase(this.settings.databasePath);
     this.vault = new VaultStore(this.database);
-    this.proxy = new CorpGateProxyServer(this.vault, { host: this.settings.host, port: this.settings.port, adminToken });
-    this.endpoint = this.endpointFactory(this.proxy.getApp(), this.vault, { host: this.settings.host, port: this.settings.port, mcpToken, version: this.settings.version });
+    this.proxy = new CorpGateProxyServer(this.vault, { host: this.settings.host, port: this.settings.port, adminToken }, undefined, undefined, this.logger);
+    this.endpoint = this.endpointFactory(this.proxy.getApp(), this.vault, { host: this.settings.host, port: this.settings.port, mcpToken, version: this.settings.version, logger: this.logger });
     this.endpoint.register();
     await this.proxy.getApp().ready();
     if (this.stopRequested) throw new Error('Runtime startup was cancelled');
     this.listener.route(this.proxy.getApp().routing);
     this.identity.state = 'ready';
+    this.logger.info('runtime', 'CorpGate started', { host: this.settings.host, port: this.settings.port, version: this.settings.version, logPath: this.settings.logPath });
     return { ...this.identity };
   };
 
@@ -76,6 +78,7 @@ export class CorpGateRuntime {
 
   private shutdown = async (): Promise<void> => {
     this.identity.state = 'stopping';
+    this.logger.info('runtime', 'CorpGate stopping', { port: this.settings.port });
     const graceDeadline = Date.now() + 5000;
     const settlementDeadline = graceDeadline + 2000;
     await this.starting?.catch(() => {});

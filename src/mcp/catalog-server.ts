@@ -4,11 +4,12 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { catalogInputShape, catalogSchema, catalogSourceSchema, VaultCatalogProvider } from './catalog-schema.js';
 import { VAULT_CATALOG_DESCRIPTION, VAULT_MCP_INSTRUCTIONS } from './instructions.js';
 import { McpSecretInput, SecretInputTools } from './secret-input-tools.js';
+import { RuntimeLogger } from '../runtime/logger.js';
 
 export class VaultCatalogServer {
   public readonly mcp: McpServer;
 
-  constructor(private vault: VaultCatalogProvider, version: string, input?: McpSecretInput) {
+  constructor(private vault: VaultCatalogProvider, version: string, input?: McpSecretInput, private logger?: RuntimeLogger) {
     this.mcp = new McpServer({ name: 'corpgate', version }, { instructions: VAULT_MCP_INSTRUCTIONS });
     this.mcp.registerTool('corpgate_list_variables', {
       title: 'List CorpGate variables',
@@ -34,7 +35,8 @@ export class VaultCatalogServer {
     try {
       const catalog = catalogSchema.parse(catalogSourceSchema.parse(this.vault.listVariables(input)));
       return { content: [{ type: 'text', text: JSON.stringify(catalog) }], structuredContent: catalog };
-    } catch {
+    } catch (error) {
+      this.logger?.error('mcp', 'corpgate_list_variables failed', { error: (error as Error)?.message || 'unknown' });
       return { isError: true, content: [{ type: 'text', text: 'Vault catalog is temporarily unavailable. Retry the catalog request.' }] };
     }
   };

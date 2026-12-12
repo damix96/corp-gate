@@ -3,13 +3,15 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { RuntimeSettings } from './settings.js';
 import { RuntimeClient } from './client.js';
 import { RuntimeCredentials } from './credentials.js';
+import { WindowsLaunchMode, WindowsLaunchModeStore } from '../setup/launch-mode.js';
 
-export interface DoctorResult { ok: boolean; server: string; dashboard: boolean; mcp: boolean; next: string }
+export interface DoctorResult { ok: boolean; server: string; dashboard: boolean; mcp: boolean; windowMode?: WindowsLaunchMode; next: string }
 
 export class RuntimeDiagnostics {
   constructor(private settings: RuntimeSettings) {}
   public doctor = async (): Promise<DoctorResult> => {
-    const result: DoctorResult = { ok: false, server: 'stopped', dashboard: false, mcp: false, next: 'Run npx corp-gate start, then npx corp-gate doctor. Before client cutover also test the configured provider with npx corp-gate probe.' };
+    const windowMode = process.platform === 'win32' ? { windowMode: new WindowsLaunchModeStore(this.settings.dataDir).read() } : {};
+    const result: DoctorResult = { ok: false, server: 'stopped', dashboard: false, mcp: false, ...windowMode, next: 'Run npx corp-gate start, then npx corp-gate doctor. Before client cutover also test the configured provider with npx corp-gate probe.' };
     try {
       const current = await new RuntimeClient(this.settings).inspect();
       if (!current) return result;

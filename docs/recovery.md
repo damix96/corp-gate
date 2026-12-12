@@ -38,7 +38,7 @@ If the client has multiple config sources, editing a lower-priority file may hav
 
 | Message or symptom | Next step |
 |---|---|
-| `npx` is not found | Verify Node.js (`>=22.13.0`), npm, and npx are on the current user's `PATH`. Login tasks may inherit a different environment than an interactive shell. |
+| `npx` is not found | Verify Node.js (`>=22.19.0`), npm, and npx are on the current user's `PATH`. Login tasks may inherit a different environment than an interactive shell. |
 | npm cannot fetch the package or prompts to install | Verify package name (`corp-gate`), registry access, and local cache. `npx` may require network access; autostart should not hang on an interactive prompt. |
 | Port already in use or identity check fails | Check the recorded `--port`, `--data-dir`, and `--db`, and read the exact error. Do not kill unrelated processes or arbitrarily move all clients to a new port. |
 | Autostart registration or execution denied | Read the reported error. Do not silently switch between scheduler, registry, or shortcut mechanisms; use only the user's permitted method. |

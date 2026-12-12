@@ -24,6 +24,7 @@ export class RuntimeSettings {
   public readonly recordPath: string;
   public readonly tokenPath: string;
   public readonly adminTokenPath: string;
+  public readonly logPath: string;
 
   constructor(options: RuntimeOptions = {}) {
     this.packageRoot = RuntimeSettings.findPackageRoot();
@@ -39,6 +40,7 @@ export class RuntimeSettings {
     this.recordPath = path.join(this.dataDir, 'runtime-' + this.port + '.json');
     this.tokenPath = path.join(this.dataDir, 'mcp-token');
     this.adminTokenPath = path.join(this.dataDir, 'admin.token');
+    this.logPath = path.join(this.dataDir, 'corpgate.log');
   }
 
   public arguments = (): string[] => ['--data-dir', this.dataDir, '--db', this.databasePath, '--port', String(this.port)];

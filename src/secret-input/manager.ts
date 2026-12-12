@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { SecretInputBrowser, BrowserLaunchResult } from './browser-launcher.js';
+import { SecretInputBrowser, BrowserLaunchOutcome, BrowserLaunchResult } from './browser-launcher.js';
 import { SecretInputError } from './errors.js';
 import { inputNotice, inputRequestSchema, inputSubmitSchema, inputViewSchema, InputRevision, SecretInputStorage, SecretInputView, InputVariableSpec } from './schema.js';
+import { RuntimeLogger } from '../runtime/logger.js';
 
 interface PendingInput { view: SecretInputView; revisions: InputRevision[]; variables: InputVariableSpec[]; key: string; fingerprint: string; submissionId?: string; finishedAt?: number }
 
@@ -11,7 +12,7 @@ export class SecretInputManager {
   private keys = new Map<string, string>();
   private commits = new Set<Promise<SecretInputView>>();
   private stopping = false;
-  constructor(private storage: SecretInputStorage, private browser = new SecretInputBrowser(), private now = Date.now, private adminToken?: string) {}
+  constructor(private storage: SecretInputStorage, private browser = new SecretInputBrowser(), private now = Date.now, private adminToken?: string, private issueTicket?: () => string, private logger?: RuntimeLogger) {}
 
   public request = async (raw: unknown, origin?: string, launchBrowser = true): Promise<SecretInputView> => {
     this.admit();
@@ -66,28 +67,45 @@ export class SecretInputManager {
     this.shortCodes.set(shortId, requestId);
     this.keys.set(input.idempotencyKey, requestId);
     if (origin && launchBrowser) {
-      let launch = await this.browser.open(new URL(cleanUrl));
-      if (launch === 'unavailable') {
+      let outcome = await this.browser.openDetailed(new URL(cleanUrl));
+      if (outcome.status === 'unavailable') {
         const fallbackAddress = new URL('/vault/' + input.operation, origin);
         fallbackAddress.searchParams.set('secrets', names.join(','));
         fallbackAddress.searchParams.set('request', shortId);
-        launch = await this.browser.open(fallbackAddress);
+        const fallback = await this.browser.openDetailed(fallbackAddress);
+        outcome = fallback.status === 'attempted' ? fallback : { ...fallback, reason: outcome.reason ?? fallback.reason, code: outcome.code ?? fallback.code, stderr: outcome.stderr ?? fallback.stderr };
       }
-      request.view.launch = launch;
+      request.view.launch = outcome.status;
+      if (outcome.status === 'unavailable') {
+        const launchError = this.formatLaunchError(outcome);
+        request.view.launchError = launchError;
+        this.logger?.warn('secret-input', 'Browser launch unavailable for secret input', { requestId, url: cleanUrl, launchError });
+      }
     }
     return this.project(request);
   };
 
   public listExistingNames = (): string[] => this.storage.listNames?.() ?? [];
 
-  public openDashboard = async (tab?: 'overview' | 'vault' | 'rules', origin?: string): Promise<{ url: string; launch: BrowserLaunchResult }> => {
+  public openDashboard = async (tab?: 'overview' | 'vault' | 'rules', origin?: string): Promise<{ url: string; launch: BrowserLaunchResult; launchError?: string }> => {
     this.admit();
     const baseOrigin = origin ?? 'http://127.0.0.1:8767';
     const fragment = '#' + (tab || 'overview');
-    const targetUrl = `${baseOrigin}/${fragment}`;
-    const launchUrl = this.adminToken ? `${baseOrigin}/?token=${this.adminToken}${fragment}` : targetUrl;
-    const launch = await this.browser.open(new URL(launchUrl));
-    return { url: targetUrl, launch };
+    const ticket = this.issueTicket?.();
+    const targetUrl = ticket ? `${baseOrigin}/?ticket=${ticket}${fragment}` : `${baseOrigin}/${fragment}`;
+    const launchUrl = ticket ? targetUrl : (this.adminToken ? `${baseOrigin}/?token=${this.adminToken}${fragment}` : targetUrl);
+    const outcome = await this.browser.openDetailed(new URL(launchUrl));
+    if (outcome.status === 'unavailable') {
+      const launchError = this.formatLaunchError(outcome);
+      this.logger?.warn('secret-input', 'Browser launch unavailable for dashboard', { url: targetUrl, launchError });
+      return { url: targetUrl, launch: outcome.status, launchError };
+    }
+    return { url: targetUrl, launch: outcome.status };
+  };
+
+  private formatLaunchError = (outcome: BrowserLaunchOutcome): string => {
+    const parts = [outcome.reason || 'Browser launch unavailable', outcome.code !== undefined ? `(code ${outcome.code})` : '', outcome.stderr ? `: ${outcome.stderr}` : ''].filter(Boolean);
+    return RuntimeLogger.redact(parts.join(' ').replace(/\s+/g, ' ').trim()).slice(0, 512);
   };
 
   public status = (requestId: string): SecretInputView => this.project(this.find(requestId));

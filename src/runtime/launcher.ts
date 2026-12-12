@@ -4,10 +4,11 @@ import { RuntimeClient } from './client.js';
 import { RuntimeIdentity } from './identity.js';
 import { RuntimeSettings } from './settings.js';
 import { HostLaunch } from './host-launch.js';
+import { WindowsLaunchModeStore } from '../setup/launch-mode.js';
 
 export class RuntimeLauncher {
   private client: RuntimeClient;
-  constructor(private settings = new RuntimeSettings(), private startHost: (timeout: number) => Promise<void> = new HostLaunch(settings).start) {
+  constructor(private settings = new RuntimeSettings(), private startHost: (timeout: number) => Promise<void> = new HostLaunch(settings).start, private platform = process.platform) {
     this.client = new RuntimeClient(settings);
   }
 
@@ -45,7 +46,10 @@ export class RuntimeLauncher {
       }
       await delay(60);
     }
-    throw verificationFailure ?? new Error('CorpGate did not become ready before the startup deadline. Check the user-session launcher, npx in its PATH and package availability, then run npx corp-gate status. The AI client endpoint must remain unchanged until the provider probe passes.');
+    const timeoutMessage = this.platform === 'win32'
+      ? `CorpGate did not start in Windows launch mode "${new WindowsLaunchModeStore(this.settings.dataDir).read()}" (may be blocked by policy/EDR). Try: npx -y corp-gate@latest start --window-mode minimized (or normal).`
+      : 'CorpGate did not become ready before the startup deadline. Check the user-session launcher, npx in its PATH and package availability, then run npx corp-gate status. The AI client endpoint must remain unchanged until the provider probe passes.';
+    throw verificationFailure ?? new Error(timeoutMessage);
   };
 
   public stop = async (): Promise<boolean> => {

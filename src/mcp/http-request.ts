@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { VaultCatalogProvider } from './catalog-schema.js';
 import { VaultCatalogServer } from './catalog-server.js';
 import { McpSecretInput } from './secret-input-tools.js';
+import { RuntimeLogger } from '../runtime/logger.js';
 
 export class McpHttpRequest {
   private server: VaultCatalogServer;
@@ -11,8 +12,8 @@ export class McpHttpRequest {
   private complete: () => void = () => {};
   public readonly done = new Promise<void>(resolve => { this.complete = resolve; });
 
-  constructor(vault: VaultCatalogProvider, version: string, private reply: FastifyReply, private released: () => void, input?: McpSecretInput) {
-    this.server = new VaultCatalogServer(vault, version, input);
+  constructor(vault: VaultCatalogProvider, version: string, private reply: FastifyReply, private released: () => void, input?: McpSecretInput, private logger?: RuntimeLogger) {
+    this.server = new VaultCatalogServer(vault, version, input, logger);
   }
 
   public close = (): Promise<void> => {
@@ -41,7 +42,8 @@ export class McpHttpRequest {
     try {
       await this.server.connect(this.transport);
       await this.transport.handleRequest(request.raw, this.reply.raw, request.body);
-    } catch {
+    } catch (error) {
+      this.logger?.error('mcp', (error as Error)?.message || 'MCP request failed');
       if (!this.reply.raw.headersSent && !this.reply.raw.destroyed) {
         this.reply.raw.writeHead(500, { 'content-type': 'application/json' });
         this.reply.raw.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'MCP request failed' } }));

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { SecretInputManager } from '../src/secret-input/manager.js';
 import { SecretInputBrowser } from '../src/secret-input/browser-launcher.js';
 import { SecretInputStorage } from '../src/secret-input/schema.js';
+import { RuntimeLogger } from '../src/runtime/logger.js';
 
 let now = 100;
 let launches = 0;
@@ -88,4 +92,49 @@ assert.throws(() => manager.status('unknown'), { code: 'REQUEST_NOT_FOUND' });
 const restarted = new SecretInputManager(storage);
 assert.throws(() => restarted.status(pending.requestId), { code: 'REQUEST_NOT_FOUND' });
 await restarted.close();
+
+const tempDir = mkdtempSync(path.join(os.tmpdir(), 'corpgate-mgr-log-'));
+try {
+  const logger = new RuntimeLogger(tempDir);
+  const ticketValue = 'TicketManager_1234567890';
+  const adminToken = 'c'.repeat(64);
+  let callIndex = 0;
+  const failingBrowser = new SecretInputBrowser('win32', async () => {
+    callIndex++;
+    return {
+      ok: false,
+      reason: callIndex === 1 ? `primary failed token=${adminToken}` : 'fallback failed',
+      code: callIndex === 1 ? 'ENOENT' : 'EPERM',
+      stderr: `ticket=${ticketValue}`,
+    };
+  }, logger);
+  const failingManager = new SecretInputManager(storage, failingBrowser, () => now, adminToken, () => ticketValue, logger);
+  const failedReq = await failingManager.request({ operation: 'set', names: ['FAIL_REQ'], idempotencyKey: 'fail-req' }, 'http://127.0.0.1:12345');
+  assert.equal(failedReq.launch, 'unavailable');
+  assert.match(failedReq.launchError || '', /primary failed token=\[REDACTED\]/);
+  assert.equal(failedReq.launchError?.includes(adminToken), false);
+  assert.equal(failedReq.launchError?.includes(ticketValue), false);
+  const dashFailed = await failingManager.openDashboard('vault', 'http://127.0.0.1:12345');
+  assert.equal(dashFailed.launch, 'unavailable');
+  assert.equal(dashFailed.url, `http://127.0.0.1:12345/?ticket=${ticketValue}#vault`);
+  assert.equal(dashFailed.url.includes(adminToken), false);
+  assert.equal(dashFailed.launchError?.includes(ticketValue), false);
+  assert.equal(dashFailed.launchError?.includes('ticket=[REDACTED]'), true);
+  let fallbackCalls = 0;
+  const fallbackBrowser = new SecretInputBrowser('win32', async () => {
+    fallbackCalls++;
+    return fallbackCalls === 1 ? { ok: false, reason: 'primary failed' } : true;
+  });
+  const fallbackManager = new SecretInputManager(storage, fallbackBrowser, () => now);
+  const recovered = await fallbackManager.request({ operation: 'set', names: ['RECOVERED'], idempotencyKey: 'recovered' }, 'http://127.0.0.1:12345');
+  assert.equal(recovered.launch, 'attempted');
+  assert.equal(recovered.launchError, undefined);
+  const logText = readFileSync(logger.logPath, 'utf8');
+  assert.equal(logText.includes(adminToken), false);
+  assert.equal(logText.includes(ticketValue), false);
+  await failingManager.close();
+  await fallbackManager.close();
+} finally {
+  rmSync(tempDir, { recursive: true, force: true });
+}
 console.log('Secret input state/dedup/exact values/failure/drain PASS');

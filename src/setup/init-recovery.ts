@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export interface InitBackupEntry {
@@ -6,9 +6,11 @@ export interface InitBackupEntry {
   client: string;
   filePath: string;
   backupPath: string;
-  originalUrl: string;
-  corpGateUrl: string;
-  prefix: string;
+  originalUrl?: string;
+  corpGateUrl?: string;
+  prefix?: string;
+  kind?: 'endpoint' | 'mcp' | 'skill';
+  created?: boolean;
   timestamp: string;
 }
 
@@ -34,6 +36,7 @@ export interface RestoreEntryReport {
   client: string;
   filePath: string;
   backupPath: string;
+  deleted?: boolean;
   reason?: string;
   error?: string;
 }
@@ -105,30 +108,28 @@ export class InitRecoveryStore {
 
   public writeRecoveryDoc = (manifest = this.readManifest()): void => {
     this.ensureDirectories();
+    const endpoints = manifest.entries.filter(e => !e.kind || e.kind === 'endpoint');
+    const integrations = manifest.entries.filter(e => e.kind === 'mcp' || e.kind === 'skill');
     const lines = [
-      '# CorpGate Init Recovery Guide',
-      '',
+      '# CorpGate Init Recovery Guide', '',
       'Generated: ' + new Date().toISOString(),
-      'Data directory: ' + this.dataDir,
-      '',
-      '## Automatic Restore',
-      '',
-      'Run the following command to restore all backed-up configuration files byte-for-byte:',
-      '',
-      '```sh',
-      'npx -y corp-gate restore',
-      '```',
-      '',
-      '## Switched Configuration Files',
-      '',
+      'Data directory: ' + this.dataDir, '',
+      '## Automatic Restore', '',
+      'Run the following command to restore backed-up configuration files byte-for-byte and remove files newly created by init:', '',
+      '```sh', 'npx -y corp-gate restore', '```', '',
+      '## Switched Configuration Files', '',
     ];
-    if (manifest.entries.length === 0) {
+    if (endpoints.length === 0) {
       lines.push('No file-based configurations have been switched.');
     } else {
-      lines.push('| Client | Source File | Original BASE_URL | CorpGate URL | Prefix | Backup File |');
-      lines.push('| --- | --- | --- | --- | --- | --- |');
-      for (const e of manifest.entries) {
-        lines.push(`| ${this.esc(e.client)} | ${this.esc(e.filePath)} | ${this.esc(e.originalUrl)} | ${this.esc(e.corpGateUrl)} | ${this.esc(e.prefix)} | ${this.esc(e.backupPath)} |`);
+      lines.push('| Client | Source File | Original BASE_URL | CorpGate URL | Prefix | Backup File |', '| --- | --- | --- | --- | --- | --- |');
+      for (const e of endpoints) lines.push(`| ${this.esc(e.client)} | ${this.esc(e.filePath)} | ${this.esc(e.originalUrl ?? '-')} | ${this.esc(e.corpGateUrl ?? '-')} | ${this.esc(e.prefix ?? '-')} | ${this.esc(e.backupPath)} |`);
+    }
+    if (integrations.length > 0) {
+      lines.push('', '## Installed MCP and Skill Integrations', '', '| Client | Kind | Target File | Action | Backup File |', '| --- | --- | --- | --- | --- |');
+      for (const e of integrations) {
+        const action = e.created ? 'created' : 'updated';
+        lines.push(`| ${this.esc(e.client)} | ${this.esc(e.kind ?? 'integration')} | ${this.esc(e.filePath)} | ${action} | ${this.esc(e.backupPath || '(created by init)')} |`);
       }
     }
     if (manifest.manual.length > 0) {
@@ -139,13 +140,10 @@ export class InitRecoveryStore {
       }
     }
     lines.push(
-      '',
-      '## Manual Rollback',
-      '',
-      '1. Copy each Backup File back over its Source File path listed above.',
+      '', '## Manual Rollback', '',
+      '1. Copy each Backup File back over its Source File path listed above, or delete files marked as created.',
       '2. For environment overrides, restore or unset the recorded environment variable in your shell profile or launcher.',
-      '3. Restart the AI client to pick up the restored endpoint.',
-      ''
+      '3. Restart the AI client to pick up the restored configuration.', ''
     );
     this.writeAtomic(this.recoveryDocPath, lines.join('\n'), 0o600);
   };
@@ -157,32 +155,45 @@ export class InitRecoveryStore {
     const failed: RestoreEntryReport[] = [];
     const chosenByFile = new Map<string, InitBackupEntry>();
     for (const entry of manifest.entries) {
-      if (!entry.filePath) {
-        skipped.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: entry.backupPath, reason: 'Missing target file path' });
-        continue;
-      }
+      if (!entry.filePath) { skipped.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: entry.backupPath, reason: 'Missing target file path' }); continue; }
       const key = process.platform === 'win32' ? path.resolve(entry.filePath).toLowerCase() : path.resolve(entry.filePath);
       const prev = chosenByFile.get(key);
-      if (!prev || (!existsSync(prev.backupPath) && existsSync(entry.backupPath))) chosenByFile.set(key, entry);
+      const prevValid = Boolean(prev && (prev.created || (prev.backupPath && existsSync(prev.backupPath))));
+      const nextValid = Boolean(entry.created || (entry.backupPath && existsSync(entry.backupPath)));
+      if (!prev || (!prevValid && nextValid)) chosenByFile.set(key, entry);
     }
     let idx = 0;
     for (const entry of chosenByFile.values()) {
-      idx += 1;
-      if (!entry.backupPath || !existsSync(entry.backupPath)) {
-        skipped.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: entry.backupPath, reason: 'Backup file does not exist' });
+      if (entry.created) {
+        if (!existsSync(entry.filePath)) { skipped.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: '', reason: 'Created file does not exist' }); continue; }
+        try {
+          rmSync(entry.filePath, { force: true });
+          this.pruneEmptySkillDirs(path.dirname(entry.filePath));
+          restored.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: '', deleted: true });
+        } catch (error) { failed.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: '', error: (error as Error).message }); }
         continue;
       }
+      idx += 1;
+      if (!entry.backupPath || !existsSync(entry.backupPath)) { skipped.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: entry.backupPath, reason: 'Backup file does not exist' }); continue; }
       const tmp = `${entry.filePath}.corpgate-restore-${process.pid}-${Date.now()}-${idx}.tmp`;
       try {
         mkdirSync(path.dirname(entry.filePath), { recursive: true });
         copyFileSync(entry.backupPath, tmp);
         renameSync(tmp, entry.filePath);
         restored.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: entry.backupPath });
-      } catch (error) {
-        failed.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: entry.backupPath, error: (error as Error).message });
-      } finally { rmSync(tmp, { force: true }); }
+      } catch (error) { failed.push({ id: entry.id, client: entry.client, filePath: entry.filePath, backupPath: entry.backupPath, error: (error as Error).message }); }
+      finally { rmSync(tmp, { force: true }); }
     }
     return { restored, skipped, failed };
+  };
+
+  private pruneEmptySkillDirs = (startDir: string): void => {
+    let dir = startDir;
+    if (path.basename(dir) === 'references' && path.basename(path.dirname(dir)) === 'corp-gate') {
+      if (existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
+      dir = path.dirname(dir);
+    }
+    if (path.basename(dir) === 'corp-gate' && existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
   };
 
   private writeAtomic = (targetPath: string, content: string, mode = 0o600): void => {

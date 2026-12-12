@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { SecretInputManager } from '../secret-input/manager.js';
 import { SecretInputError } from '../secret-input/errors.js';
 import { inputIdSchema, inputRequestSchema, inputViewSchema, SecretInputView } from '../secret-input/schema.js';
+import { RuntimeLogger } from '../runtime/logger.js';
 
-export interface McpSecretInput { manager: SecretInputManager; origin: string }
+export interface McpSecretInput { manager: SecretInputManager; origin: string; logger?: RuntimeLogger }
 
 export class SecretInputTools {
   constructor(private server: McpServer, private input: McpSecretInput) {}
@@ -21,7 +22,9 @@ export class SecretInputTools {
         const result = await this.input.manager.openDashboard(args.tab, this.input.origin);
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
       } catch (error) {
-        return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: SecretInputError.safe(error).public() }) }] };
+        const safe = SecretInputError.safe(error).public();
+        this.input.logger?.error('mcp', 'corpgate_open_dashboard failed', { code: safe.code, message: safe.message });
+        return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: safe }) }] };
       }
     });
     this.server.registerTool('corpgate_request_secret_input', {
@@ -55,7 +58,9 @@ export class SecretInputTools {
       }
       return { content: [{ type: 'text', text: JSON.stringify(view) }], structuredContent: view };
     } catch (error) {
-      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: SecretInputError.safe(error).public() }) }] };
+      const safe = SecretInputError.safe(error).public();
+      this.input.logger?.error('mcp', 'Secret input tool failed', { code: safe.code, message: safe.message });
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: safe }) }] };
     }
   };
 }

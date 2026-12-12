@@ -9,6 +9,7 @@ import { UnixLaunch, UnixAutostartMode } from './unix-launch.js';
 import { CommandRunner, SystemCommands } from './commands.js';
 import { HostCommand } from './host-command.js';
 import { AutostartFiles } from './autostart-files.js';
+import { WindowsLaunchMode, WindowsLaunchModeStore } from './launch-mode.js';
 
 export type AutostartMode = 'shortcut' | 'scheduler' | 'registry' | UnixAutostartMode | 'off';
 export interface AutostartResult { mode: AutostartMode; changed: boolean; target?: string; message: string }
@@ -23,7 +24,7 @@ export class AutostartInstaller {
   constructor(private settings: RuntimeSettings, private run: CommandRunner = SystemCommands.run, private platform = process.platform, private env: NodeJS.ProcessEnv = process.env, private home = os.homedir(), private shortcuts = new WindowsShortcut()) {
     this.owner = 'CorpGate-' + createHash('sha256').update(settings.dataDir + '|' + settings.port).digest('hex').slice(0, 16);
     this.state = path.join(settings.dataDir, 'autostart.json');
-    this.task = new WindowsTask(settings, run);
+    this.task = new WindowsTask(settings, run, env);
     this.unix = new UnixLaunch(settings, run, env, home);
   }
   public modes = (): AutostartMode[] => this.platform === 'win32' ? ['shortcut', 'scheduler', 'registry', 'off'] : this.platform === 'darwin' ? ['launchagent', 'off'] : this.platform === 'linux' ? ['xdg', 'systemd', 'off'] : ['off'];
@@ -50,12 +51,19 @@ export class AutostartInstaller {
     AutostartFiles.save(this.state, JSON.stringify({ owner: this.owner, mode, registrations: [mode] }) + '\n', this.owner);
     return { mode, ...result, message: 'Autostart is configured for the next user login. The server has not been started.' };
   };
-  private command = (): string => '"' + (this.env.ComSpec || path.win32.join(this.env.SystemRoot || 'C:\\Windows', 'System32/cmd.exe')) + '" /d /s /c "' + HostCommand.shell(this.settings) + '"';
-  private shortcutTarget = (): string => {
-    if (!this.env.APPDATA) throw new Error('APPDATA is required for the current-user Startup folder.');
-    return path.join(this.env.APPDATA, 'Microsoft/Windows/Start Menu/Programs/Startup/CorpGate.lnk');
+  private launchMode = (): WindowsLaunchMode => new WindowsLaunchModeStore(this.settings.dataDir).read();
+  private command = (mode: WindowsLaunchMode = this.launchMode()): string => {
+    const cmd = SystemCommands.system32('cmd.exe', this.env);
+    if (mode === 'headless') return '"' + SystemCommands.system32('conhost.exe', this.env) + '" --headless ' + SystemCommands.quote(cmd) + ' /d /s /c "' + HostCommand.shell(this.settings) + '"';
+    if (mode === 'minimized') return '"' + cmd + '" /d /s /c "start "" /min ' + SystemCommands.quote(cmd) + ' /d /s /c "' + HostCommand.shell(this.settings) + '""';
+    return '"' + cmd + '" /d /s /c "' + HostCommand.shell(this.settings) + '"';
   };
-  private shortcutDefinition = (): ShortcutDefinition => ({ executable: this.env.ComSpec || path.win32.join(this.env.SystemRoot || 'C:\\Windows', 'System32/cmd.exe'), arguments: '/d /s /c "' + HostCommand.shell(this.settings) + '"', workingDirectory: this.settings.dataDir, windowStyle: 7 });
+  private shortcutTarget = (): string => {
+    const appData = SystemCommands.env(this.env, 'APPDATA') || (this.home ? path.win32.join(this.home, 'AppData', 'Roaming') : '');
+    if (!appData) throw new Error('APPDATA is required for the current-user Startup folder.');
+    return path.join(appData, 'Microsoft/Windows/Start Menu/Programs/Startup/CorpGate.lnk');
+  };
+  private shortcutDefinition = (): ShortcutDefinition => ({ executable: SystemCommands.system32('cmd.exe', this.env), arguments: '/d /s /c "' + HostCommand.shell(this.settings) + '"', workingDirectory: this.settings.dataDir, windowStyle: 7 });
   private shortcut = (): { changed: boolean; target: string } => {
     const target = this.shortcutTarget();
     const definition = this.shortcutDefinition();
@@ -72,13 +80,16 @@ export class AutostartInstaller {
     } finally { rmSync(temporary, { force: true }); }
     return { changed: true, target };
   };
+  private legacyCmds = (): string[] => [...new Set([SystemCommands.env(this.env, 'ComSpec'), SystemCommands.system32('cmd.exe', this.env), path.win32.join(SystemCommands.env(this.env, 'SystemRoot') || 'C:\\Windows', 'System32/cmd.exe')].filter((value): value is string => Boolean(value)))];
+  private matchesRegistry = (output: string, allowOtherModes = false): boolean => output.includes(this.command()) || (allowOtherModes && (WindowsLaunchModeStore.modes.some(mode => output.includes(this.command(mode))) || this.legacyCmds().some(cmd => output.includes('"' + cmd + '" /d /s /c "' + HostCommand.shell(this.settings) + '"'))));
   private registry = (): { changed: boolean; target: string } => {
-    const query = this.run('reg.exe', ['query', this.key, '/v', this.owner]);
+    const reg = SystemCommands.system32('reg.exe', this.env);
+    const query = this.run(reg, ['query', this.key, '/v', this.owner]);
     const command = this.command();
-    if (query.ok && query.output.includes(command)) return { changed: false, target: this.key + '\\' + this.owner };
-    if (query.ok) throw new Error('The CorpGate Run entry was changed outside CorpGate; it was not overwritten.');
-    SystemCommands.require(this.run, 'reg.exe', ['add', this.key, '/v', this.owner, '/t', 'REG_SZ', '/d', command, '/f'], 'Registry autostart registration was denied or failed. No alternative method was attempted.');
-    const saved = SystemCommands.require(this.run, 'reg.exe', ['query', this.key, '/v', this.owner], 'Registry autostart registration could not be verified.');
+    if (query.ok && this.matchesRegistry(query.output)) return { changed: false, target: this.key + '\\' + this.owner };
+    if (query.ok && !this.matchesRegistry(query.output, true)) throw new Error('The CorpGate Run entry was changed outside CorpGate; it was not overwritten.');
+    SystemCommands.require(this.run, reg, ['add', this.key, '/v', this.owner, '/t', 'REG_SZ', '/d', command, '/f'], 'Registry autostart registration was denied or failed. No alternative method was attempted.');
+    const saved = SystemCommands.require(this.run, reg, ['query', this.key, '/v', this.owner], 'Registry autostart registration could not be verified.');
     if (!saved.includes(command)) throw new Error('Registry autostart saved a different command.');
     return { changed: true, target: this.key + '\\' + this.owner };
   };
@@ -92,10 +103,11 @@ export class AutostartInstaller {
       return true;
     }
     if (mode === 'registry') {
-      const existing = this.run('reg.exe', ['query', this.key, '/v', this.owner]);
+      const reg = SystemCommands.system32('reg.exe', this.env);
+      const existing = this.run(reg, ['query', this.key, '/v', this.owner]);
       if (!existing.ok) return false;
-      if (!existing.output.includes(this.command())) throw new Error('The registry entry was changed outside CorpGate; it was not removed.');
-      SystemCommands.require(this.run, 'reg.exe', ['delete', this.key, '/v', this.owner, '/f'], 'Could not remove the CorpGate Run registration.');
+      if (!this.matchesRegistry(existing.output, true)) throw new Error('The registry entry was changed outside CorpGate; it was not removed.');
+      SystemCommands.require(this.run, reg, ['delete', this.key, '/v', this.owner, '/f'], 'Could not remove the CorpGate Run registration.');
       return true;
     }
     return mode === 'off' ? false : this.unix.remove(mode);

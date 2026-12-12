@@ -18,7 +18,9 @@ export class SecretInputAccess {
       const address = new URL('http://' + request.headers.host);
       if (Number(address.port || 80) !== socket.localPort) return false;
       const site = request.headers['sec-fetch-site'];
-      if (site && site !== 'same-origin' && site !== 'none') return false;
+      const pathname = request.url.split('?')[0];
+      const isTopLevelDocNav = !pathname.startsWith('/api/') && request.method === 'GET' && request.headers['sec-fetch-mode'] === 'navigate' && request.headers['sec-fetch-dest'] === 'document';
+      if (site && site !== 'same-origin' && site !== 'none' && !(isTopLevelDocNav && site === 'cross-site')) return false;
       const origin = request.headers.origin;
       if (origin !== undefined && origin !== address.origin) return false;
       if (request.method === 'GET') return true;

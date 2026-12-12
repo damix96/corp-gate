@@ -31,7 +31,7 @@ import { SecretInputAccess } from '../secret-input/access.js';
 import { VaultSecretInputStorage } from '../secret-input/storage.js';
 import { SecretInputBrowser } from '../secret-input/browser-launcher.js';
 import { ProtectedEvents } from '../secret-input/protected-events.js';
-import { RuntimeSettings } from '../runtime/settings.js';
+import { RuntimeSettings } from '../runtime/settings.js'; import { RuntimeLogger } from '../runtime/logger.js';
 
 const localPublic = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../public');
 const publicPath = existsSync(localPublic) ? localPublic : path.join(RuntimeSettings.findPackageRoot(), 'public');
@@ -60,15 +60,16 @@ export class CorpGateProxyServer {
   private adminAccess: AdminAccess;
   private startTime = Date.now();
   private activity = new RuntimeActivity();
-  constructor(vault?: VaultStore, config?: Partial<CorpGateConfig>, hookManager?: HookManager, inputBrowser?: SecretInputBrowser) {
+  constructor(vault?: VaultStore, config?: Partial<CorpGateConfig>, hookManager?: HookManager, inputBrowser?: SecretInputBrowser, private logger?: RuntimeLogger) {
     this.vault = vault ?? new VaultStore();
     this.patternEngine = new PatternEngine(this.vault.getDatabase());
     this.hookManager = hookManager ?? new HookManager();
     this.config = { port: 8767, host: '127.0.0.1', targetApiBase: 'https://api.anthropic.com', confirmationMode: 'auto', storagePath: '', maxBufferWindowChars: 64, ...config };
     this.app = Fastify({ logger: false, bodyLimit: Number.MAX_SAFE_INTEGER });
+    this.app.decorate('runtimeLogger', this.logger); this.app.addHook('onError', async (request, _reply, error) => { this.logger?.error('http', error.message || 'Request error', { method: request.method, path: request.url.split('?')[0], statusCode: (error as { statusCode?: number }).statusCode }); });
     const inputAccess = new SecretInputAccess();
     this.adminAccess = new AdminAccess(this.config.host, this.config.adminToken, { hasIntakeGrant: req => Boolean(inputAccess.authorize(req.headers.authorization)), hasPageGrant: req => Boolean(inputAccess.authorizePage(req.headers.cookie)) });
-    const inputManager = new SecretInputManager(new VaultSecretInputStorage(this.vault), inputBrowser, Date.now, this.adminAccess.getAdminToken());
+    const inputManager = new SecretInputManager(new VaultSecretInputStorage(this.vault), inputBrowser ?? new SecretInputBrowser(undefined, undefined, this.logger), Date.now, this.adminAccess.getAdminToken(), () => this.adminAccess.issueDashboardTicket(), this.logger);
     new SecretInputEndpoint(this.app, inputManager, inputAccess, req => this.adminAccess.isAuthorized(req)).register();
     this.adminAccess.install(this.app);
     this.app.register(cors, { delegator: this.adminAccess.cors });
@@ -207,9 +208,7 @@ export class CorpGateProxyServer {
     record({ id: txId, sessionId, timestamp: started, request: reqCtx, maskedPrompt: maskedBody, interceptedSecrets });
     const upstream = this.getUpstreamSettings();
     const route = this.sessionResolver.resolveRoute(reqCtx.url, upstream, undefined, this.config.targetApiBase);
-    const routePath = reqCtx.url.split('?')[0];
-    const matchedRoute = upstream.routes.find(r => routePath === '/' + r.prefix || routePath.startsWith('/' + r.prefix + '/')) ?? (routePath === '/zen' || routePath.startsWith('/zen/') ? upstream.routes.find(r => r.id === 'opencode') : undefined);
-    const proxy = matchedRoute ? { proxyMode: matchedRoute.proxy_mode ?? 'direct', httpProxy: matchedRoute.http_proxy ?? '', httpsProxy: matchedRoute.https_proxy ?? '', noProxy: matchedRoute.no_proxy ?? '' } : undefined;
+    const routePath = reqCtx.url.split('?')[0]; const matchedRoute = upstream.routes.find(r => routePath === '/' + r.prefix || routePath.startsWith('/' + r.prefix + '/')) ?? (routePath === '/zen' || routePath.startsWith('/zen/') ? upstream.routes.find(r => r.id === 'opencode') : undefined); const proxy = matchedRoute ? { proxyMode: matchedRoute.proxy_mode ?? 'direct', httpProxy: matchedRoute.http_proxy ?? '', httpsProxy: matchedRoute.https_proxy ?? '', noProxy: matchedRoute.no_proxy ?? '' } : undefined;
     reqCtx.url = route.forwardPath;
     const targetUrl = route.targetUrl;
     const targetProvider = route.targetProvider;

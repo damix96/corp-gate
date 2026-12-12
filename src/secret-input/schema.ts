@@ -40,6 +40,7 @@ export const inputViewSchema = z.object({
   state: z.enum(['awaiting_input', 'committing', 'completed', 'cancelled', 'expired', 'failed']),
   expiresAt: z.number(),
   launch: z.enum(['attempted', 'unavailable', 'not_requested']),
+  launchError: z.string().max(512).optional(),
   result: z.array(z.object({ name: z.string(), token: z.string() })).optional(),
   error: z.object({ code: z.string(), message: z.string() }).optional(),
   notice: z.object({ code: z.literal('SECRET_STORAGE_CLEANUP_PENDING'), message: z.string() }).optional(),

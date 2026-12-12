@@ -5,6 +5,26 @@ All notable changes to CorpGate are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-12
+
+### Added
+- `corp-gate init` now discovers and configures CorpGate MCP entries and installs the bundled `skills/corp-gate/` agent skill for Claude Code, Codex CLI, Cursor, and OpenCode (even when no custom `BASE_URL` overrides exist), with full backup/created-file tracking and rollback via `corp-gate restore`.
+- `corp-gate update` (`npx -y corp-gate@latest update`) one-command updater that stops the running daemon, refreshes active autostart registration and installed skills, restarts on the new version, and reports `previousVersion -> currentVersion`.
+- `corp-gate logs [--lines N]` and size-capped `<dataDir>/corpgate.log` file logging with automatic redaction of admin tokens and dashboard tickets.
+- User-selectable Windows launch mode (`--window-mode headless|minimized|normal`, persisted in `<dataDir>/launch-mode.json`, interactive choice in `init`, reported by `doctor`, and actionable EDR/policy fallback hint on timeout).
+- Single-use 5-minute dashboard login tickets (`?ticket=...`) returned by `corpgate_open_dashboard` so clicking links from MCP clients opens the dashboard without exposing `adminToken` or prompting for a token.
+- Top-of-README temporary warning banner advising API / pay-as-you-go providers over consumer subscription accounts, plus a prominent `For AI Agents: Installation Rules` section instructing agents to let humans run `npx` installation/start commands in their own OS terminal.
+
+### Changed
+- Raised `engines.node` requirement to `>=22.19.0` to match `undici@^8.13.1` (`zstd` support).
+- Clarified `--help` with numbered getting-started steps (`1. start`, `2. init`, `3. autostart`) and marked `setup` explicitly as read-only.
+
+### Fixed
+- Derived `cg_session` token deterministically from `adminToken` (HMAC-SHA256) so 30-day browser sessions survive server restarts until `admin.token` is rotated.
+- Allowed top-level `GET` document navigations (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`) with `Sec-Fetch-Site: cross-site` for `/?ticket=...` and `/vault/set/:id` so clicking links from web/Electron chat UIs works while keeping strict `same-origin`/`none` checks on `/api/*` and `POST`.
+- Fixed Windows browser launch quoting (`windowsVerbatimArguments: true`, `&` escaping, larger `maxBuffer`/`timeout`) and propagated sanitized `launchError` diagnostics to MCP (`corpgate_open_dashboard`, `corpgate_request_secret_input`) and `corp-gate open`.
+- Resolved Windows `System32` binaries (`whoami.exe`, `schtasks.exe`, `reg.exe`, `cmd.exe`, `conhost.exe`) via explicit `%SystemRoot%\System32` paths to prevent Git Bash (`/usr/bin/whoami.exe`) `PATH` collisions.
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

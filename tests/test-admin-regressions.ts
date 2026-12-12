@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import Fastify from 'fastify';
+import { AdminAccess } from '../src/proxy/admin-access.js';
 import { CorpGateProxyServer } from '../src/proxy/server.js';
 import { RouteRegistry } from '../src/proxy/route-registry.js';
+import { RuntimeArguments } from '../src/runtime/arguments.js';
+import { RuntimeLogger } from '../src/runtime/logger.js';
 import { SecretProvider } from '../src/security/secret-provider.js';
 import { VaultDatabase } from '../src/vault/sqlite-db.js';
 import { VaultStore } from '../src/vault/store.js';
@@ -184,6 +190,58 @@ class AdminRegressionTests {
     assert.equal(this.proxy.getTransactionHistory().some(transaction => transaction.sessionId === 'session-late'), false);
   };
 
+  private verifySessionPersistenceAndTickets = async (): Promise<void> => {
+    const sharedToken = 'a'.repeat(64);
+    let now = 1_000_000;
+    const first = new AdminAccess('127.0.0.1', sharedToken, undefined, () => now);
+    const second = new AdminAccess('127.0.0.1', sharedToken, undefined, () => now);
+    const other = new AdminAccess('127.0.0.1', 'b'.repeat(64), undefined, () => now);
+    const app1 = Fastify({ logger: false }); first.install(app1); app1.get('/api/vault', async () => ({ ok: true }));
+    const app2 = Fastify({ logger: false }); second.install(app2); app2.get('/api/vault', async () => ({ ok: true }));
+    const app3 = Fastify({ logger: false }); other.install(app3); app3.get('/api/vault', async () => ({ ok: true }));
+    const [b1, b2, b3] = await Promise.all([app1.listen({ host: '127.0.0.1', port: 0 }), app2.listen({ host: '127.0.0.1', port: 0 }), app3.listen({ host: '127.0.0.1', port: 0 })]);
+    try {
+      const ticket = first.issueDashboardTicket();
+      assert.equal((await fetch(b1 + '/api/vault', { headers: { authorization: 'Bearer ' + ticket } })).status, 401);
+      const login = await fetch(b1 + '/?ticket=' + ticket + '&keep=1', { redirect: 'manual' });
+      assert.equal(login.status, 302);
+      assert.equal(login.headers.get('location'), '/?keep=1');
+      const cookie = String(login.headers.get('set-cookie') || '').split(';')[0];
+      assert.match(cookie, /^cg_session=/);
+      assert.equal((await fetch(b1 + '/?ticket=' + ticket, { redirect: 'manual' })).status, 401);
+      assert.equal((await fetch(b2 + '/api/vault', { headers: { cookie } })).status, 200);
+      assert.equal((await fetch(b3 + '/api/vault', { headers: { cookie } })).status, 401);
+      const expiringTicket = first.issueDashboardTicket();
+      now += 300_001;
+      assert.equal((await fetch(b1 + '/?ticket=' + expiringTicket, { redirect: 'manual' })).status, 401);
+    } finally { await Promise.all([app1.close(), app2.close(), app3.close()]); }
+  };
+
+  private verifyLoggerAndArgs = (): void => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'corpgate-logger-test-'));
+    try {
+      const logger = new RuntimeLogger(dir, 200);
+      const rawToken = 'f'.repeat(64);
+      const rawTicket = 'TicketTest_1234567890';
+      logger.info('runtime', `Started http://127.0.0.1/?token=${rawToken}&ticket=${rawTicket}`, { url: `http://127.0.0.1/?ticket=${rawTicket}` });
+      logger.warn('http', 'second line\nwith newline');
+      const tail = RuntimeLogger.readTail(logger.logPath, 1);
+      assert.equal(tail.length, 1);
+      assert.match(tail[0], /\[WARN\] \[http\] second line with newline/);
+      const full = readFileSync(logger.logPath, 'utf8');
+      assert.equal(full.includes(rawToken), false);
+      assert.equal(full.includes(rawTicket), false);
+      assert.equal(full.includes('token=[REDACTED]'), true);
+      assert.equal(full.includes('ticket=[REDACTED]'), true);
+      for (let i = 0; i < 6; i++) logger.info('rot', 'x'.repeat(80));
+      assert.equal(RuntimeLogger.readTail(logger.logPath, 50).length < 8, true);
+      const parsed = new RuntimeArguments(['logs', '--lines', '15', '--data-dir', dir]);
+      assert.equal(parsed.command, 'logs');
+      assert.equal(parsed.values.lines, '15');
+      assert.equal(parsed.settings.logPath, path.join(parsed.settings.dataDir, 'corpgate.log'));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+
   public run = async (): Promise<void> => {
     this.upstream.post('/v1/chat/completions', async (request, reply) => {
       this.upstreamReceived = { authorization: String(request.headers.authorization || ''), 'x-preserved-header': String(request.headers['x-preserved-header'] || '') };
@@ -202,7 +260,9 @@ class AdminRegressionTests {
       this.vault.setManualSecret('ADMIN_RULE_KEEP', 'synthetic-rule-value');
       await this.foreignOriginGuard(base);
       await this.cliHeadersAndSessionDeletion(base);
-      console.log('Admin regressions passed: origin/host guard, CLI route headers, history/session cleanup, late transaction tombstone, and rule preservation.');
+      await this.verifySessionPersistenceAndTickets();
+      this.verifyLoggerAndArgs();
+      console.log('Admin regressions passed: origin/host guard, CLI route headers, deterministic sessions, tickets, logger, and rule preservation.');
     } finally {
       await this.proxy.close();
       await this.upstream.close();
