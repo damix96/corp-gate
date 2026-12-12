@@ -30,7 +30,7 @@ export const ruRules = {
     deleteConfirmNote: 'Поиск этим правилом остановится. Ранее найденные секреты сохранятся.',
     names: {
       'internal-urls': 'Внутренние адреса',
-      'database-uri': 'Адреса баз данных',
+      'database-uri': 'Адреса баз данных и брокеров',
       'private-ip': 'Частные IP-адреса',
       'any-ip': 'Любой IP-адрес',
       'api-keys': 'Ключи доступа',

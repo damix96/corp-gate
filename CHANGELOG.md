@@ -5,6 +5,13 @@ All notable changes to CorpGate are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-12
+
+### Changed
+- Expanded built-in `pat_database_uri` pattern (`DATABASE_URI_PATTERN`) to detect driver-suffixed SQL URIs (`postgres`/`postgresql`/`mysql`/`mariadb`/`mssql`/`sqlserver`/`cockroachdb`/`clickhouse`/`oracle` with optional `+<driver>`), `mongodb+srv://`, `rediss://`, `amqp://`/`amqps://`, `nats://`, and `jdbc:(postgresql|mysql|mariadb|sqlserver|oracle|clickhouse)://` URIs (including semicolon-delimited JDBC parameters).
+- Added safe one-time `rule_database_uri_v2` migration in `PatternEngine` that upgrades unmodified `pat_database_uri` rules while preserving `enabled` state and leaving user-customized patterns intact.
+- Updated `rules.names.database-uri` labels in `web/locales/en-rules.ts` and `web/locales/ru-rules.ts` to cover Database & Broker URIs.
+
 ## [1.2.0] - 2026-12-12
 
 ### Added

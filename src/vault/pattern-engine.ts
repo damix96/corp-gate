@@ -10,7 +10,8 @@ interface CompiledPattern {
 }
 
 const INTERNAL_URLS_PATTERN = 'https?:\\/\\/[a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*\\.(?:internal|local|corp|lan|intranet)\\b(?:\\.[a-zA-Z0-9_-]+)*(?::\\d{1,5})?(?:\\/[^\\s"\'`<>\\);,]*)?';
-const DATABASE_URI_PATTERN = '(?:postgres|postgresql|mysql|mongodb|redis):\\/\\/[^\\s"\'`),;<>]+';
+export const LEGACY_DATABASE_URI_PATTERN = '(?:postgres|postgresql|mysql|mongodb|redis):\\/\\/[^\\s"\'`),;<>]+';
+export const DATABASE_URI_PATTERN = '(?:(?:postgres(?:ql)?|mysql|mariadb|mssql|sqlserver|cockroachdb|clickhouse|oracle)(?:\\+[a-z0-9_-]+)?|mongodb(?:\\+srv)?|rediss?|amqps?|nats|jdbc:(?:postgresql|mysql|mariadb|sqlserver|oracle|clickhouse)):\\/\\/[^\\s"\'`),;<>]+(?:;[^\\s"\'`),;<>]+)*';
 const API_KEYS_PATTERN = '(?:\\bAKIA[0-9A-Z]{16}\\b|\\bgithub_pat_[a-zA-Z0-9_]{20,}|\\bglpat-[a-zA-Z0-9_-]{20,}|\\bxox[baprs]-[a-zA-Z0-9-]{10,}|\\bAIza[0-9A-Za-z_-]{30,}|\\bsk_live_[0-9a-zA-Z]{16,}|\\brk_live_[0-9a-zA-Z]{16,}|\\bsk-[a-zA-Z0-9_-]{20,}|\\bghp_[a-zA-Z0-9]{20,}|\\bbearer\\s+([a-zA-Z0-9_\\-\\.]{20,})|\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,})';
 
 export class PatternEngine {
@@ -26,6 +27,11 @@ export class PatternEngine {
       const apiKeys = this.db.getPatterns().find(rule => rule.id === 'pat_api_keys');
       if (apiKeys && !apiKeys.pattern.includes('eyJ')) this.db.upsertPattern({ ...apiKeys, pattern: API_KEYS_PATTERN });
       this.db.setSetting('rule_api_keys_jwt_v1', '1');
+    }
+    if (this.db.getSetting('rule_database_uri_v2', '') !== '1') {
+      const dbUri = this.db.getPatterns().find(rule => rule.id === 'pat_database_uri');
+      if (dbUri && dbUri.pattern === LEGACY_DATABASE_URI_PATTERN) this.db.upsertPattern({ ...dbUri, pattern: DATABASE_URI_PATTERN });
+      this.db.setSetting('rule_database_uri_v2', '1');
     }
     AnyIpRule.install(db);
     EnvLikeRule.install(db);
@@ -52,6 +58,7 @@ export class PatternEngine {
     defaults.forEach(p => this.db.upsertPattern(p));
     this.db.setSetting('rule_private_ip_rfc1918_v2', '1');
     this.db.setSetting('rule_api_keys_jwt_v1', '1');
+    this.db.setSetting('rule_database_uri_v2', '1');
   };
 
   public static validateRegex = (pat: string): string | null => {

@@ -1,6 +1,6 @@
 {
   "name": "corp-gate",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Local encrypted vault and reversible secret masking proxy with MCP server for Claude Code, Codex, OpenCode, and Cursor. Preserves corporate BASE_URL gateways without TLS MITM.",
   "type": "module",
   "main": "dist/index.js",

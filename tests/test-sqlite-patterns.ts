@@ -1,6 +1,7 @@
+import assert from 'node:assert/strict';
 import Fastify, { FastifyInstance } from 'fastify';
 import { VaultDatabase } from '../src/vault/sqlite-db.js';
-import { PatternEngine } from '../src/vault/pattern-engine.js';
+import { DATABASE_URI_PATTERN, LEGACY_DATABASE_URI_PATTERN, PatternEngine } from '../src/vault/pattern-engine.js';
 import { VaultStore } from '../src/vault/store.js';
 import { CorpGateProxyServer } from '../src/proxy/server.js';
 
@@ -231,7 +232,59 @@ export class SqlitePatternsTestRunner {
     await this.proxyServer.close();
     await this.mockApp.close();
     this.db.close();
+    this.testExpandedDatabaseUrisAndMigration();
     console.log('All SQLite persistence and pattern engine tests passed successfully!');
+  };
+
+  private testExpandedDatabaseUrisAndMigration = (): void => {
+    assert.equal(PatternEngine.validateRegex(DATABASE_URI_PATTERN), null);
+    const uris = [
+      'mongodb+srv://user:pass@cluster.example.net/db?retryWrites=true',
+      'rediss://:secret@redis.example.com:6380/0',
+      'postgresql+asyncpg://app:secret@db.internal:5432/main',
+      'mysql+pymysql://root:secret@db.internal:3306/app',
+      'mariadb://user:pass@maria.internal:3306/app',
+      'mssql://sa:secret@mssql.internal:1433/db',
+      'sqlserver://sa:secret@sql.internal:1433/db',
+      'cockroachdb://root:secret@crdb.internal:26257/defaultdb',
+      'clickhouse://default:secret@ch.internal:8123/analytics',
+      'oracle://system:secret@ora.internal:1521/ORCL',
+      'amqp://guest:secret@mq.internal:5672/%2f',
+      'amqps://user:secret@mq.internal:5671/vhost',
+      'nats://token@nats.internal:4222',
+      'jdbc:postgresql://user:secret@pg.internal:5432/app?sslmode=require',
+      'jdbc:sqlserver://sql.internal:1433;databaseName=app;user=sa;password=secret',
+    ];
+    const scanDb = new VaultDatabase(':memory:');
+    const scanEngine = new PatternEngine(scanDb);
+    assert.equal(scanDb.getSetting('rule_database_uri_v2', ''), '1');
+    for (const uri of uris) {
+      const hits: string[] = [];
+      scanEngine.scanAndAutoDetect(`uri=${uri};`, match => hits.push(match));
+      assert.ok(hits.includes(uri), `Expected match for ${uri}, got ${JSON.stringify(hits)}`);
+    }
+    const safeHits: string[] = [];
+    scanEngine.scanAndAutoDetect('Visit https://example.com/docs and use redis, mysql, postgres, amqp, nats, oracle in prose', match => safeHits.push(match));
+    assert.deepEqual(safeHits, []);
+    scanDb.close();
+
+    const legacyDb = new VaultDatabase(':memory:');
+    legacyDb.upsertPattern({ id: 'pat_database_uri', name: 'database-uri', pattern: LEGACY_DATABASE_URI_PATTERN, type: 'uri', enabled: 0, created_at: '2025-01-01T00:00:00Z' });
+    new PatternEngine(legacyDb);
+    const migrated = legacyDb.getPatterns().find(p => p.id === 'pat_database_uri');
+    assert.equal(migrated?.pattern, DATABASE_URI_PATTERN);
+    assert.equal(migrated?.enabled, 0);
+    assert.equal(legacyDb.getSetting('rule_database_uri_v2', ''), '1');
+    legacyDb.close();
+
+    const customDb = new VaultDatabase(':memory:');
+    const customPattern = 'postgres:\\/\\/custom\\.corp\\/[^\\s]+';
+    customDb.upsertPattern({ id: 'pat_database_uri', name: 'database-uri', pattern: customPattern, type: 'uri', enabled: 1, created_at: '2025-01-01T00:00:00Z' });
+    new PatternEngine(customDb);
+    const preserved = customDb.getPatterns().find(p => p.id === 'pat_database_uri');
+    assert.equal(preserved?.pattern, customPattern);
+    assert.equal(customDb.getSetting('rule_database_uri_v2', ''), '1');
+    customDb.close();
   };
 }
 

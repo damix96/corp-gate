@@ -30,7 +30,7 @@ export const enRules = {
     deleteConfirmNote: 'Searching with this rule will stop. Previously found secrets will be kept.',
     names: {
       'internal-urls': 'Internal URLs',
-      'database-uri': 'Database URIs',
+      'database-uri': 'Database & Broker URIs',
       'private-ip': 'Private IP addresses',
       'any-ip': 'Any IP address',
       'api-keys': 'API keys',
