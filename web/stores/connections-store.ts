@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { notifications } from '@mantine/notifications';
-import { apiClient } from './api-client.js';
+import { ApiClient, apiClient } from './api-client.js';
 import { localeStore } from './locale-store.js';
 import type { RouteProxyConfig, RouteRecord, SystemProxyConfig, WorkspaceState } from './types.js';
 
@@ -65,6 +65,7 @@ export class ConnectionsStore {
       const selected = visible.includes(ws.selected) ? ws.selected : (visible[0] || '');
       this.workspace = { visible, selected };
     } catch (err: unknown) {
+      if (ApiClient.isAbortError(err)) return;
       if ((err as { status?: number })?.status !== 401) {
         notifications.show({ message: localeStore.t('overview.refreshError', { error: (err as Error)?.message || String(err) }), color: 'red' });
       }

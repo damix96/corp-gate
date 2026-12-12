@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { notifications } from '@mantine/notifications';
-import { apiClient } from './api-client.js';
+import { ApiClient, apiClient } from './api-client.js';
 import { authStore } from './auth-store.js';
 import { connectionsStore } from './connections-store.js';
 import { eventStream, type GatewayEvent } from './event-stream.js';
@@ -47,26 +47,33 @@ export class OverviewStore {
   private sessionPreviews: Record<string, string> = {};
   private listeners = new Set<() => void>();
   private snapshot!: OverviewSnapshot;
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private streamEmitTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastStreamEmit = 0;
 
   constructor() {
     this.updateSnapshot();
     eventStream.onStatus(connected => {
       this.live = connected;
-      if (!connected) {
-        this.currentStream = null;
-        this.streamText = '';
-      } else {
-        this.refresh();
-      }
+      if (!connected) { this.clearStreamTimer(); this.currentStream = null; this.streamText = ''; } else this.refresh(true);
       this.emit();
     });
     eventStream.onEvent(this.handleEvent);
     eventStream.connect();
     authStore.onUnlock(() => { void this.init(); });
-    navigationStore.onTabChange(tab => {
-      if (tab === 'overview') this.refresh();
-    });
+    navigationStore.onTabChange(tab => { if (tab === 'overview') this.refresh(true); });
   }
+
+  private clearStreamTimer = (): void => { if (this.streamEmitTimer) { clearTimeout(this.streamEmitTimer); this.streamEmitTimer = null; } };
+  private scheduleStreamEmit = (): void => {
+    const elapsed = Date.now() - this.lastStreamEmit;
+    if (elapsed >= 80) { this.clearStreamTimer(); this.lastStreamEmit = Date.now(); this.emit(); return; }
+    if (!this.streamEmitTimer) this.streamEmitTimer = setTimeout(() => { this.streamEmitTimer = null; this.lastStreamEmit = Date.now(); this.emit(); }, 80 - elapsed);
+  };
+  private scheduleRefresh = (delayMs = 150): void => {
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = setTimeout(() => { this.refreshTimer = null; void this.refresh(false); }, delayMs);
+  };
 
   private emit = (): void => {
     this.updateSnapshot();
@@ -130,17 +137,15 @@ export class OverviewStore {
       if (filtered.length > 0 && !this.selectedSession) await this.selectSession(filtered[0].id);
       this.error = null;
     } catch (err: unknown) {
-      this.error = (err as Error)?.message || String(err);
-    } finally {
-      this.loading = false;
-      this.emit();
-    }
+      if (!ApiClient.isAbortError(err)) this.error = (err as Error)?.message || String(err);
+    } finally { this.loading = false; this.emit(); }
   };
 
-  public refresh = async (): Promise<void> => {
+  public refresh = async (withConnections = false): Promise<void> => {
+    if (this.refreshTimer) { clearTimeout(this.refreshTimer); this.refreshTimer = null; }
     const version = this.selectionVersion;
     try {
-      await connectionsStore.fetch();
+      if (withConnections) await connectionsStore.fetch();
       const sessions = await apiClient.getSessions();
       if (version !== this.selectionVersion) return;
       this.sessions = sessions;
@@ -155,14 +160,12 @@ export class OverviewStore {
       } else if (filtered.length > 0) {
         await this.selectSession(filtered[0].id);
       } else {
-        this.selectedSession = null;
-        this.step = null;
-        this.displayedSession = null;
+        this.selectedSession = null; this.step = null; this.displayedSession = null;
       }
       this.error = null;
       this.emit();
     } catch (err: unknown) {
-      if (version !== this.selectionVersion) return;
+      if (version !== this.selectionVersion || ApiClient.isAbortError(err)) return;
       this.error = (err as Error)?.message || String(err);
       this.emit();
     }
@@ -173,30 +176,20 @@ export class OverviewStore {
     const version = ++this.selectionVersion;
     this.selectedSession = id;
     this.loading = Boolean(id);
-    this.streamText = '';
-    this.currentStream = null;
-    this.expectedStreamId = '';
-    this.endedStreamId = '';
-    this.error = null;
-    if (!id) {
-      this.step = null;
-      this.displayedSession = null;
-    }
+    this.clearStreamTimer();
+    this.streamText = ''; this.currentStream = null; this.expectedStreamId = ''; this.endedStreamId = ''; this.error = null;
+    if (!id) { this.step = null; this.displayedSession = null; }
     this.emit();
     if (!id) return;
     try {
       const steps = await apiClient.getSession(id);
       if (this.selectedSession !== id || version !== this.selectionVersion) return;
-      this.step = steps[0] ?? null;
-      this.displayedSession = id;
-      this.loading = false;
-      this.error = null;
+      this.step = steps[0] ?? null; this.displayedSession = id; this.loading = false; this.error = null;
       this.emit();
     } catch (error: unknown) {
       if (this.selectedSession !== id || version !== this.selectionVersion) return;
-      this.step = null;
-      this.displayedSession = null;
-      this.loading = false;
+      if (ApiClient.isAbortError(error)) { this.loading = false; this.emit(); return; }
+      this.step = null; this.displayedSession = null; this.loading = false;
       this.error = error instanceof Error ? error.message : String(error);
       this.emit();
     }
@@ -219,64 +212,42 @@ export class OverviewStore {
     if (event.type === 'request_started') {
       if (tid) this.pending.set(tid, { started: Date.now(), route: connectionsStore.routeFor(details.endpoint as string), session: sid });
       if (sid === this.selectedSession) {
-        this.streamText = '';
-        this.currentStream = null;
-        this.expectedStreamId = tid;
-        this.endedStreamId = '';
+        this.clearStreamTimer(); this.streamText = ''; this.currentStream = null; this.expectedStreamId = tid; this.endedStreamId = '';
         this.emit();
       }
-      this.refresh();
+      this.scheduleRefresh(150);
     } else if (event.type === 'stream_progress') {
       const expectedId = this.expectedStreamId || this.step?.id;
       if (this.live && sid === this.selectedSession && typeof details.text === 'string' && tid !== this.endedStreamId && (!expectedId || tid === expectedId)) {
         this.currentStream = { id: tid, session: sid, route: null, text: details.text };
         this.streamText = details.text;
-        this.emit();
+        this.scheduleStreamEmit();
       }
     } else if (event.type === 'transaction_completed') {
       if (sid === this.selectedSession && tid === (this.currentStream?.id || this.expectedStreamId || this.step?.id)) {
-        this.currentStream = null;
-        this.endedStreamId = tid;
-        this.streamText = '';
+        this.clearStreamTimer(); this.currentStream = null; this.endedStreamId = tid; this.streamText = '';
         this.emit();
       }
       const route = (tid && this.pending.get(tid)?.route) || connectionsStore.routeFor(details.endpoint as string);
       if (tid) this.pending.delete(tid);
       if (route && details.latest !== false) this.results.set(route, { status: Number(details.status || 200), timestamp: event.timestamp });
-      vaultStore.fetchData();
-      if (details.latest !== false) this.refresh(); else this.emit();
+      vaultStore.scheduleFetch(250);
+      if (details.latest !== false) this.scheduleRefresh(150); else this.emit();
     } else if (event.type === 'session_removed') {
       for (const [id, item] of this.pending) if (item.session === sid) this.pending.delete(id);
       this.sessions = this.sessions.filter(s => s.id !== sid);
       const wasSelected = this.selectedSession === sid;
       if (wasSelected) {
-          this.selectionVersion++;
-        this.selectedSession = null;
-          this.displayedSession = null;
-          this.loading = false;
-        this.step = null;
-        this.streamText = '';
-        this.currentStream = null;
+        this.selectionVersion++; this.clearStreamTimer(); this.selectedSession = null; this.displayedSession = null; this.loading = false; this.step = null; this.streamText = ''; this.currentStream = null;
         const remaining = this.getFilteredSessions();
         if (remaining.length > 0) this.selectSession(remaining[0].id);
       }
-      if (details.reason === 'budget' && wasSelected) {
-        notifications.show({ message: localeStore.t('toasts.sessionBudget'), color: 'yellow' });
-      }
+      if (details.reason === 'budget' && wasSelected) notifications.show({ message: localeStore.t('toasts.sessionBudget'), color: 'yellow' });
       this.emit();
     } else if (event.type === 'sessions_cleared') {
-      this.selectionVersion++;
-      this.pending.clear();
-      this.results.clear();
-      this.sessions = [];
-      this.selectedSession = null;
-      this.displayedSession = null;
-      this.loading = false;
-      this.step = null;
-      this.currentStream = null;
-      this.streamText = '';
-      this.expectedStreamId = '';
-      this.endedStreamId = '';
+      this.selectionVersion++; this.clearStreamTimer(); this.pending.clear(); this.results.clear(); this.sessions = [];
+      this.selectedSession = null; this.displayedSession = null; this.loading = false; this.step = null;
+      this.currentStream = null; this.streamText = ''; this.expectedStreamId = ''; this.endedStreamId = '';
       this.emit();
     }
   };

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { apiClient } from './api-client.js';
+import { ApiClient, apiClient } from './api-client.js';
 import type { PreviewMatch } from './types.js';
 
 interface PreviewRunState {
@@ -220,7 +220,7 @@ export class RulePreviewService {
         }
       }
     } catch (err: unknown) {
-      if (revId !== this.revision || signal.aborted) return;
+      if (revId !== this.revision || signal.aborted || ApiClient.isAbortError(err)) return;
       const status = (err as { status?: number })?.status;
       if (status === 409) {
         this.status = 'conflict';

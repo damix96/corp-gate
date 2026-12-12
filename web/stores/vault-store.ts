@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { notifications } from '@mantine/notifications';
-import { apiClient } from './api-client.js';
+import { ApiClient, apiClient } from './api-client.js';
 import { authStore } from './auth-store.js';
 import { localeStore } from './locale-store.js';
 import { navigationStore } from './navigation-store.js';
@@ -29,11 +29,12 @@ export class VaultStore {
   private drafts = new Map<string, SecretDraft>();
   private listeners = new Set<() => void>();
   private pendingFetch = false;
+  private fetchTimer: ReturnType<typeof setTimeout> | null = null;
   private snapshot: VaultSnapshot;
 
   constructor() {
     this.snapshot = this.computeSnapshot();
-    eventStream.onEvent(e => { if (e.type === 'transaction_completed') this.fetchData(); });
+    eventStream.onEvent(e => { if (e.type === 'transaction_completed') this.scheduleFetch(250); });
     authStore.onUnlock(() => { void this.fetchData(true); });
     if (typeof window !== 'undefined') {
       const flushPending = () => { if (this.pendingFetch && !window.getSelection()?.toString() && !document.querySelector('[data-secret-record]:focus-within')) this.fetchData(true); };
@@ -42,6 +43,11 @@ export class VaultStore {
       setInterval(() => { if (!this.loading && !authStore.isRequired()) this.fetchData(); }, 4000);
     }
   }
+
+  public scheduleFetch = (delayMs = 250): void => {
+    if (this.fetchTimer) clearTimeout(this.fetchTimer);
+    this.fetchTimer = setTimeout(() => { this.fetchTimer = null; void this.fetchData(); }, delayMs);
+  };
 
   private computeSnapshot = (): VaultSnapshot => ({
     manualSecrets: this.manualSecrets, autoSecrets: this.autoSecrets, searchQuery: this.searchQuery,
@@ -84,6 +90,7 @@ export class VaultStore {
       this.pendingFetch = false;
       this.emit();
     } catch (err: unknown) {
+      if (ApiClient.isAbortError(err)) return;
       if ((err as { status?: number })?.status !== 401) navigationStore.setGatewayStatus(false, 0);
     } finally {
       this.loading = false;
@@ -184,29 +191,17 @@ export class VaultStore {
     this.emit();
     try {
       const res = await this.patchSecret(key, { isSecret: nextIsSecret, expectedRevision: target.writeRevision });
-      if (res.success) {
-        target.isSecret = nextIsSecret;
-        notifications.show({ message: localeStore.t('toasts.secretSaved'), color: 'teal' });
-        return true;
-      }
-      return false;
-    } finally {
-      this.togglingKeys.delete(key);
-      this.emit();
-    }
+      if (!res.success) return false;
+      target.isSecret = nextIsSecret;
+      notifications.show({ message: localeStore.t('toasts.secretSaved'), color: 'teal' });
+      return true;
+    } finally { this.togglingKeys.delete(key); this.emit(); }
   };
 
   public saveSecret = async (payload: { key: string; realValue?: string; description?: string; isSecret?: boolean }): Promise<{ success: boolean; error?: string }> => {
     try {
       const existing = this.manualSecrets.find(s => s.key === payload.key);
-      if (existing) {
-        return await this.patchSecret(payload.key, {
-          isSecret: payload.isSecret,
-          realValue: payload.realValue,
-          description: payload.description,
-          expectedRevision: existing.writeRevision,
-        });
-      }
+      if (existing) return await this.patchSecret(payload.key, { isSecret: payload.isSecret, realValue: payload.realValue, description: payload.description, expectedRevision: existing.writeRevision });
       const res = await apiClient.saveSecret({ ...payload, operation: 'create' });
       const saved = res.secret || { key: payload.key, realValue: payload.realValue, alias: '$${<' + payload.key + '>}', description: payload.description, maskInAi: true, isSecret: payload.isSecret };
       this.manualSecrets = [saved, ...this.manualSecrets];
@@ -217,8 +212,7 @@ export class VaultStore {
       this.emit();
       return { success: true };
     } catch (err: unknown) {
-      const error = (err as Error)?.message || String(err);
-      return { success: false, error };
+      return { success: false, error: (err as Error)?.message || String(err) };
     }
   };
 
@@ -269,10 +263,7 @@ export class VaultStore {
       await this.fetchData(true);
       const isManual = this.manualSecrets.some(s => s.key === key);
       const isAuto = !isManual && this.autoSecrets.some(s => s.key === key);
-      if (!isManual && !isAuto) {
-        notifications.show({ message: localeStore.t('toasts.secretNoLongerSaved'), color: 'orange' });
-        return;
-      }
+      if (!isManual && !isAuto) { notifications.show({ message: localeStore.t('toasts.secretNoLongerSaved'), color: 'orange' }); return; }
       this.searchQuery = '';
       rulesStore.setSearchQuery('');
       (document.activeElement as HTMLElement)?.blur?.();
@@ -280,10 +271,9 @@ export class VaultStore {
       this.emit();
       setTimeout(() => {
         const el = document.querySelector(`[data-secret-record="${key}"]`) as HTMLElement | null;
-        if (el) {
-          el.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth' });
-          el.focus?.({ preventScroll: true });
-        }
+        if (!el) return;
+        el.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth' });
+        el.focus?.({ preventScroll: true });
       }, 100);
     } catch (err: unknown) {
       const error = (err as Error)?.message || String(err);

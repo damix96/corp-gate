@@ -103,7 +103,8 @@ export const RulesView = () => {
             <Stack gap="sm">
               {filteredPatterns.map(pattern => {
                 const name = t('rules.names.' + pattern.name) !== 'rules.names.' + pattern.name ? t('rules.names.' + pattern.name) : pattern.name;
-                const tokenTemplate = pattern.label_template || `AUTO_${(pattern.type || 'CUSTOM').toUpperCase()}_<${t('rules.hashPlaceholder')}>`;
+                const rawPrefix = (pattern.type ? pattern.type.toUpperCase().replace(/[^A-Z0-9_]/g, '_') : '') || 'SECRET';
+                const tokenTemplate = pattern.label_template || `${rawPrefix}_<${t('rules.hashPlaceholder')}>`;
                 const feedback = ruleFeedback[pattern.id];
                 const isToggling = togglingIds.includes(pattern.id);
                 return (

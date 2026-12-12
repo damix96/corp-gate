@@ -34,6 +34,9 @@ class SecretLabelTests {
     assert.equal(LabelTemplate.prefix('uri', '$1', /(a)+/.exec('aaa')!), 'A');
     LabelTemplate.validate('(?<group_name>x)', '${group_name}');
     for (const template of ['$0', '$99', '$unknown', '${missing}', '$', '${', '']) assert.throws(() => LabelTemplate.validate(pattern, template));
+    assert.equal(LabelTemplate.prefix('uri'), 'URI');
+    assert.equal(LabelTemplate.prefix('custom', null), 'CUSTOM');
+    assert.equal(LabelTemplate.prefix(''), 'SECRET');
     assert.equal(LabelTemplate.prefix('uri', 'a'.repeat(200)).length, 96);
     const engine = new PatternEngine(this.db);
     for (const row of engine.getPatterns()) engine.deletePattern(row.id);
@@ -236,7 +239,7 @@ class SecretLabelTests {
     assert.equal(migrated.getPatterns()[0].label_template, null);
     const migratedStore = new VaultStore(migrated);
     new PatternEngine(migrated).scanAndAutoDetect('synthetic', (value, type, prefix) => migratedStore.registerAutoDetectedSecret(value, type, prefix));
-    assert.match(migratedStore.getAutoSecrets()[0].alias, /^\$\$\{<AUTO_CUSTOM_[A-Z0-9]{6}>\}$/);
+    assert.match(migratedStore.getAutoSecrets()[0].alias, /^\$\$\{<CUSTOM_[A-Z0-9]{6}>\}$/);
     migrated.close();
     const conflicting = new VaultDatabase(':memory:');
     conflicting.upsertSecret({ key: 'CONFLICT', real_value: 'synthetic-manual', alias: '$${<CONFLICT>}', mask_in_ai: 1, description: '', created_at: '', updated_at: '' });

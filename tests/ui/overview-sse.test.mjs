@@ -87,3 +87,56 @@ test('overview: ctrl+click secret token navigates to vault highlight', async () 
   await h.page.getByRole('region', { name: 'Substitutions in request' }).locator('[data-secret-key="SECRET_KEY"]').click({ modifiers: ['Control'] });
   await h.page.locator('[data-secret-record="SECRET_KEY"]').waitFor();
 }));
+
+test('overview: unredacted protected values, hover tooltip, sticky header, click-to-cycle, and burst SSE without AbortError', async () => withHarness(async h => {
+  h.seedRoute('anthropic', 'Anthropic', 'anthropic', 'https://api.anthropic.com');
+  h.seedSecret('CYCLE_KEY', 'cycle-real-secret', '', 1, true);
+  h.seedActiveTransaction(tx({
+    id: 't_cycle', sid: 'sess-cycle',
+    body: { messages: [{ role: 'user', content: 'first cycle-real-secret' }, { role: 'assistant', content: 'reply' }, { role: 'user', content: 'second cycle-real-secret' }] },
+    masked: { messages: [{ role: 'user', content: 'first $${<CYCLE_KEY>}' }, { role: 'assistant', content: 'reply' }, { role: 'user', content: 'second $${<CYCLE_KEY>}' }] },
+    secrets: [{ key: 'CYCLE_KEY', alias: '$${<CYCLE_KEY>}', realValue: 'cycle-real-secret', count: 2 }]
+  }));
+}, async h => {
+  await h.host.app.inject({ method: 'POST', url: '/api/workspace', headers: h.adminHeaders(), payload: { visible: ['anthropic'], selected: 'anthropic' } });
+  await h.page.addInitScript(() => localStorage.setItem('corpgate.interface-mode', 'advanced'));
+  await h.open('/dashboard#overview');
+  const list = h.page.locator('[aria-label="Сессии"], [aria-label="Sessions"]');
+  await list.getByRole('button', { name: /sess-cycle/ }).click();
+  const panel = h.page.getByRole('region', { name: 'Substitutions in request' });
+  await panel.waitFor();
+  assert.equal(await panel.evaluate(el => getComputedStyle(el).position), 'sticky');
+  const summaryChip = panel.locator('[data-substitution-alias="$${<CYCLE_KEY>}"]');
+  await summaryChip.hover();
+  const tip = h.page.getByRole('tooltip').filter({ hasText: 'cycle-real-secret' });
+  await tip.waitFor();
+  assert.match(await tip.innerText(), /\$\$\{<CYCLE_KEY>\} → cycle-real-secret/);
+  await h.page.mouse.move(10, 10);
+  await summaryChip.click();
+  assert.equal(await summaryChip.locator('[data-substitution-cycle]').innerText(), '1/2');
+  const inlineChips = h.page.locator('[data-session-content] [data-inline-token="$${<CYCLE_KEY>}"]');
+  assert.equal(await inlineChips.nth(0).getAttribute('data-active-occurrence'), 'true');
+  assert.equal(await inlineChips.nth(0).evaluate(el => el === document.activeElement), true);
+  await summaryChip.click();
+  assert.equal(await summaryChip.locator('[data-substitution-cycle]').innerText(), '2/2');
+  assert.equal(await inlineChips.nth(1).getAttribute('data-active-occurrence'), 'true');
+  assert.equal(await inlineChips.nth(1).evaluate(el => el === document.activeElement), true);
+  await summaryChip.click();
+  assert.equal(await summaryChip.locator('[data-substitution-cycle]').innerText(), '1/2');
+  assert.equal(await inlineChips.nth(0).getAttribute('data-active-occurrence'), 'true');
+  await inlineChips.nth(0).click();
+  const details = h.page.locator('[data-token-details]').first();
+  await details.waitFor();
+  assert.match(await details.innerText(), /cycle-real-secret/);
+  const maskedStream = { id: 'ev_m', type: 'stream_progress', timestamp: new Date().toISOString(), client: 'cli', details: { sessionId: 'sess-cycle', transactionId: 't_cycle', text: 'masked $${<CYCLE_KEY>}' } };
+  const origStream = { id: 'ev_o', type: 'stream_progress', timestamp: new Date().toISOString(), client: 'cli', details: { sessionId: 'sess-cycle', transactionId: 't_cycle', text: 'original cycle-real-secret' } };
+  h.host.server.getEventBroadcaster().broadcast(maskedStream, origStream);
+  const preview = h.page.getByRole('textbox', { name: 'Live response preview' });
+  await preview.waitFor();
+  assert.equal(await preview.inputValue(), 'original cycle-real-secret');
+  for (let i = 0; i < 6; i++) h.broadcast({ id: `burst-${i}`, type: 'request_started', timestamp: new Date().toISOString(), client: 'cli', details: { sessionId: 'sess-cycle', transactionId: `tb-${i}`, endpoint: '/anthropic/v1/messages' } });
+  for (let i = 0; i < 15; i++) h.broadcast({ id: `chunk-${i}`, type: 'stream_progress', timestamp: new Date().toISOString(), client: 'cli', details: { sessionId: 'sess-cycle', transactionId: 't_cycle', text: `chunk-${i}` } });
+  h.broadcast({ id: 'done-1', type: 'transaction_completed', timestamp: new Date().toISOString(), client: 'cli', details: { sessionId: 'sess-cycle', transactionId: 't_cycle', latest: false, status: 200 } });
+  await preview.waitFor({ state: 'hidden' });
+  assert.equal(await h.page.getByRole('alert').count(), 0);
+}));

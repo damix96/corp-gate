@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { notifications } from '@mantine/notifications';
-import { apiClient } from './api-client.js';
+import { ApiClient, apiClient } from './api-client.js';
 import { authStore } from './auth-store.js';
 import { localeStore } from './locale-store.js';
 import { rulePreviewService } from './rule-preview-service.js';
@@ -81,7 +81,7 @@ export class RulesStore {
       }
     } catch (err: unknown) {
       const error = (err as Error)?.message || String(err);
-      if ((err as { name?: string })?.name !== 'AbortError' && (err as { status?: number })?.status !== 401) {
+      if (!ApiClient.isAbortError(err) && (err as { status?: number })?.status !== 401) {
         notifications.show({ message: localeStore.t('toasts.patternsLoadFailed', { error }), color: 'red' });
       }
     } finally {

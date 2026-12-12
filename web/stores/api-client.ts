@@ -6,6 +6,7 @@ export interface RequestOptions extends RequestInit {
 }
 
 export class ApiClient {
+  private static timeoutMs = 20000;
   private baseUrl: string;
   private inflight = new Map<string, AbortController>();
 
@@ -13,14 +14,29 @@ export class ApiClient {
     this.baseUrl = baseUrl;
   }
 
+  private static dedupeReason = (): DOMException => Object.assign(new DOMException('Superseded by newer request', 'AbortError'), { deduped: true });
+
+  public static isAbortError = (err: unknown): boolean => {
+    if (!err || typeof err !== 'object') return typeof err === 'string' && /signal is aborted/i.test(err);
+    const record = err as { name?: unknown; message?: unknown; deduped?: unknown };
+    if (record.name === 'TimeoutError') return false;
+    if (record.deduped === true || record.name === 'AbortError') return true;
+    return typeof record.message === 'string' && /signal is aborted/i.test(record.message);
+  };
+
+  private isFallbackStatus = (err: unknown): boolean => {
+    const status = (err as { status?: number })?.status;
+    return status === 403 || status === 404 || status === 405;
+  };
+
   public request = async <T = unknown>(path: string, options: RequestOptions = {}): Promise<T> => {
     const pendingLogin = authStore.waitPendingLogin();
     if (pendingLogin && !path.startsWith('/api/auth/')) await pendingLogin;
     const key = options.dedupeKey ?? ((options.method ?? 'GET') === 'GET' ? `GET:${path}` : '');
-    if (key) this.inflight.get(key)?.abort();
+    if (key) this.inflight.get(key)?.abort(ApiClient.dedupeReason());
     const controller = new AbortController();
     if (key) this.inflight.set(key, controller);
-    const timeout = AbortSignal.timeout(10000);
+    const timeout = AbortSignal.timeout(ApiClient.timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, controller.signal, timeout]) : AbortSignal.any([controller.signal, timeout]);
     try {
       const res = await fetch(`${this.baseUrl}${path}`, {
@@ -51,7 +67,20 @@ export class ApiClient {
   };
 
   public checkHealth = () => this.request<{ status: string }>('/health');
-  public getVault = () => this.request<{ manualSecrets?: SecretRecord[]; manual?: SecretRecord[]; autoSecrets?: SecretRecord[]; auto?: SecretRecord[]; retention?: { cleanupPending?: boolean } }>('/api/vault');
+  public getVault = async () => {
+    try {
+      return await this.request<{ manualSecrets?: SecretRecord[]; manual?: SecretRecord[]; autoSecrets?: SecretRecord[]; auto?: SecretRecord[]; retention?: { cleanupPending?: boolean } }>('/api/interface/vault', {
+        method: 'POST',
+        headers: { 'x-corpgate-display': 'original' },
+        dedupeKey: 'POST:/api/interface/vault',
+      });
+    } catch (err: unknown) {
+      if (this.isFallbackStatus(err)) {
+        return this.request<{ manualSecrets?: SecretRecord[]; manual?: SecretRecord[]; autoSecrets?: SecretRecord[]; auto?: SecretRecord[]; retention?: { cleanupPending?: boolean } }>('/api/vault');
+      }
+      throw err;
+    }
+  };
   public saveSecret = (payload: { key: string; realValue?: string; description?: string; isSecret?: boolean; operation?: 'create' | 'update' }) => this.request<{ success: boolean; secret: SecretRecord }>('/api/vault/secret', { method: 'POST', body: JSON.stringify(payload) });
   public patchSecret = async (key: string, payload: PatchSecretPayload) => {
     try {
@@ -70,18 +99,9 @@ export class ApiClient {
     }
   };
   public revealSecret = async (key: string): Promise<RevealSecretResponse> => {
-    try {
-      const res = await this.request<{ manualSecrets?: SecretRecord[]; manual?: SecretRecord[] }>('/api/interface/vault', {
-        method: 'POST',
-        headers: { 'x-corpgate-display': 'original' },
-      });
-      const found = (res.manualSecrets ?? res.manual ?? []).find(s => s.key === key);
-      return { key, realValue: found?.realValue ?? '', isSecret: found?.isSecret };
-    } catch {
-      const res = await this.getVault();
-      const found = (res.manualSecrets ?? res.manual ?? []).find(s => s.key === key);
-      return { key, realValue: found?.realValue ?? '', isSecret: found?.isSecret };
-    }
+    const res = await this.getVault();
+    const found = (res.manualSecrets ?? res.manual ?? []).find(s => s.key === key);
+    return { key, realValue: found?.realValue ?? '', isSecret: found?.isSecret };
   };
   public toggleSecret = (key: string) => this.request<{ success: boolean }>(`/api/vault/secret/${encodeURIComponent(key)}/toggle`, { method: 'POST' });
   public deleteSecret = (key: string) => this.request<{ success: boolean }>(`/api/vault/secret/${encodeURIComponent(key)}`, { method: 'DELETE' });
@@ -99,7 +119,23 @@ export class ApiClient {
   public getWorkspace = () => this.request<WorkspaceState>('/api/workspace');
   public saveWorkspace = (payload: WorkspaceState) => this.request<WorkspaceState>('/api/workspace', { method: 'POST', body: JSON.stringify(payload) });
   public getSessions = () => this.request<SessionSummary[]>('/api/sessions');
-  public getSession = (id: string) => this.request<SessionStep[]>(`/api/sessions/${encodeURIComponent(id)}`).then(rows => [...rows].reverse());
+  public getSession = async (id: string) => {
+    const encoded = encodeURIComponent(id);
+    try {
+      const rows = await this.request<SessionStep[]>(`/api/interface/sessions/${encoded}`, {
+        method: 'POST',
+        headers: { 'x-corpgate-display': 'original' },
+        dedupeKey: `POST:/api/interface/sessions/${id}`,
+      });
+      return [...rows].reverse();
+    } catch (err: unknown) {
+      if (this.isFallbackStatus(err)) {
+        const rows = await this.request<SessionStep[]>(`/api/sessions/${encoded}`);
+        return [...rows].reverse();
+      }
+      throw err;
+    }
+  };
   public deleteSession = (id: string) => this.request<{ success: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
   public clearAllSessions = () => this.request<{ success: boolean }>('/api/sessions', { method: 'DELETE' });
   public getClientHelp = () => this.request<{ zenPlugin?: string }>('/api/client-help');

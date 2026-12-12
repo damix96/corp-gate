@@ -64,7 +64,7 @@ export class TelemetryStore {
   public routeFor = (endpoint?: string): string | null => connectionsStore.routeFor(endpoint);
   public getFilteredSessions = (): SessionSummary[] => overviewStore.getFilteredSessions();
   public fetchInitial = (): Promise<void> => overviewStore.init();
-  public refresh = (): Promise<void> => overviewStore.refresh();
+  public refresh = (): Promise<void> => overviewStore.refresh(true);
   public selectRoute = async (id: string): Promise<void> => {
     await connectionsStore.selectRoute(id);
     const filtered = overviewStore.getFilteredSessions();

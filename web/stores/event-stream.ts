@@ -17,7 +17,7 @@ export class EventStreamService {
     authStore.onUnlock(() => this.reconnect());
   }
 
-  public connect = (url = '/api/events'): void => {
+  public connect = (url = '/api/interface/events'): void => {
     if (this.source || authStore.isRequired()) return;
     const pendingLogin = authStore.waitPendingLogin();
     if (pendingLogin) {
@@ -64,7 +64,7 @@ export class EventStreamService {
     this.setConnected(false);
   };
 
-  public reconnect = (url = '/api/events'): void => {
+  public reconnect = (url = '/api/interface/events'): void => {
     this.close();
     this.connect(url);
   };

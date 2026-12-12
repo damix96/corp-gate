@@ -24,6 +24,8 @@ test('rules: pre-seeded pattern display, toggle and edit existing pattern', asyn
   await h.page.getByText(/Внутренние адреса|Internal URLs/i).first().waitFor();
   const cardCustom = h.page.locator('.mantine-Card-root', { hasText: 'custom-key' });
   await cardCustom.waitFor({ state: 'visible' });
+  await cardCustom.getByText(/CUSTOM_</).waitFor({ state: 'visible' });
+  assert.equal(await cardCustom.getByText(/AUTO_CUSTOM_/).count(), 0);
   await cardCustom.getByRole('button', { name: /Изменить|Edit/i }).first().click();
   const modal = h.page.getByRole('dialog');
   await modal.waitFor({ state: 'visible' });
@@ -74,6 +76,8 @@ test('rules: detections grouped, aligned and promote to vault', async () => with
   const rowB = h.page.locator('[data-secret-record="API_KEY_B"]');
   await rowA.waitFor();
   await rowB.waitFor();
+  assert.match(await rowA.innerText(), /val-a/);
+  assert.match(await rowB.innerText(), /val-b/);
   const b1 = await rowA.locator('td').last().locator('button').first().boundingBox();
   const b2 = await rowA.locator('td').last().locator('button').last().boundingBox();
   const table = h.page.locator('table').last();

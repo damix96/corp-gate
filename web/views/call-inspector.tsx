@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionIcon, Badge, Card, CopyButton, Group, SegmentedControl, Select, Stack, Text, Textarea, Tooltip } from '@mantine/core';
 import { Check, Copy, Info } from 'lucide-react';
 import { useLocale } from '../stores/locale-store.js';
@@ -10,19 +10,36 @@ import { SessionDump } from './session-dump.js';
 import { RelativeTime } from './relative-time.js';
 import { SessionOccurrencesView } from './session-occurrences-view.js';
 import { CallSecretsPanel } from './call-secrets-panel.js';
+import { ActiveOccurrenceContext } from './secret-token-badge.js';
 
 export const CallInspector = () => {
   const { t } = useLocale();
   const nav = useNavigation();
   const overview = useOverview();
   const step = overview.step;
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [cycle, setCycle] = useState<{ alias: string; index: number; total: number; target: HTMLElement | null } | null>(null);
   const aliases = useMemo(() => new SessionAliases(step || { timestamp: '' }), [step]);
-  if (!step) return <Card withBorder p="lg" w="100%"><Text role="status">{t(overview.loading ? 'sessionView.loading' : 'exchange.savedContentUnavailable')}</Text></Card>;
   const mode = nav.mode === 'simple' ? 'changes' : overview.contentMode;
+  useEffect(() => { setCycle(null); }, [step, overview.displayedSession, mode, nav.messageOrder]);
+  if (!step) return <Card withBorder p="lg" w="100%"><Text role="status">{t(overview.loading ? 'sessionView.loading' : 'exchange.savedContentUnavailable')}</Text></Card>;
   const active = step.state === 'active' || step.responseChanges?.status === 'pending';
   const status = SessionPayload.object(step.response).status ?? step.status;
   const identity = step.sessionId || overview.displayedSession || '—';
   const masked = SessionPayload.parse(step.maskedPrompt);
+  const handleCycle = (alias: string): boolean => {
+    const container = contentRef.current;
+    if (!container) return false;
+    const matches = Array.from(container.querySelectorAll<HTMLElement>('[data-inline-token]')).filter(el => el.dataset.inlineToken === alias);
+    if (!matches.length) return false;
+    const nextIndex = cycle && cycle.alias === alias ? (cycle.index + 1) % matches.length : 0;
+    const target = matches[nextIndex];
+    setCycle({ alias, index: nextIndex, total: matches.length, target });
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+    target.focus({ preventScroll: true });
+    return true;
+  };
   return <Stack gap="md" w="100%" miw={0} aria-busy={overview.loading} data-session-inspector="occurrences-v2">
     <Group justify="space-between" align="center" gap="xs">
       <Group gap={6} wrap="nowrap" miw={0}>
@@ -37,8 +54,9 @@ export const CallInspector = () => {
       <Select size="xs" w={160} value={nav.messageOrder} allowDeselect={false} onChange={v => { if (v === 'newest' || v === 'oldest') navigationStore.setMessageOrder(v); }} data={[{ value: 'newest', label: t('exchange.orderNewest') }, { value: 'oldest', label: t('exchange.orderOldest') }]} aria-label={t('exchange.orderAria')} />
     </Group>
     <Stack gap="md" miw={0} inert={overview.loading ? true : undefined} opacity={overview.loading ? 0.5 : 1}>
-    <CallSecretsPanel entries={aliases.used(masked)} available={masked !== undefined && masked !== null} />
-    <Stack miw={0} data-session-content>
+    <CallSecretsPanel entries={aliases.used(masked)} available={masked !== undefined && masked !== null} onCycle={handleCycle} activeCycle={cycle} />
+    <ActiveOccurrenceContext.Provider value={cycle?.target ?? null}>
+    <Stack ref={contentRef} miw={0} data-session-content>
     {mode === 'json' ? <Stack gap="xs">
       <Text size="xs" c="dimmed">{t('sessionView.technicalScope')}</Text>
       <SessionDump label={t('exchange.savedHttpRequest')} value={step.request} />
@@ -46,6 +64,7 @@ export const CallInspector = () => {
       <SessionDump label={t('exchange.savedHttpResponse')} value={step.response} />
     </Stack> : <SessionOccurrencesView step={step} aliases={aliases} full={mode === 'full'} newest={nav.messageOrder === 'newest'} />}
     </Stack>
+    </ActiveOccurrenceContext.Provider>
     {nav.mode === 'advanced' && active && !overview.loading && !overview.error && overview.streamText && <Stack gap="xs" data-live-response><Textarea label={t('sessionView.livePreview')} description={t('sessionView.livePreviewScope')} value={overview.streamText} readOnly autosize minRows={2} ff="monospace" size="xs" /></Stack>}
     </Stack>
   </Stack>;

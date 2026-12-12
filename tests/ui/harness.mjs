@@ -57,14 +57,14 @@ export class UiBrowserHarness {
     await this.host.close();
   };
 
-  seedSecret = (key, realValue, description = '', maskInAi = 1) => {
+  seedSecret = (key, realValue, description = '', maskInAi = 1, isSecret = false) => {
     this.host.database.upsertSecret({
       key, real_value: realValue, alias: '$${<' + key + '>}',
       mask_in_ai: maskInAi ? 1 : 0, description,
       created_at: new Date().toISOString(), updated_at: new Date().toISOString()
     });
     if (this.host.server?.getVault()) {
-      const entry = this.host.server.getVault().setManualSecret(key, realValue, description);
+      const entry = this.host.server.getVault().setManualSecret(key, realValue, description, isSecret);
       if (!maskInAi) this.host.server.getVault().toggleSecretMask(key);
       return entry;
     }

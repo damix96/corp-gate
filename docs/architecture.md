@@ -85,7 +85,7 @@ When a secret `S` is registered, CorpGate pre-computes distinct string represent
 
 1. **Manual before Auto:** Manual Vault entries (`TextReplacer`) always run first with **Longest Match First** priority, preventing partial replacement of URL prefixes or composite credentials. Restored inbound values are never re-scanned as aliases.
 2. **Linear-time Auto-Detection (`PatternEngine` + `re2js`):** Scans remaining outbound text after manual masking. All patterns compile via `RE2JS.compile` ($O(N)$ execution, eliminating ReDoS; lookahead, lookbehind, and backreferences are rejected by `PatternEngine.validateRegex`).
-3. **Starter Rules:** Built-in rules cover internal URLs (`pat_internal_urls`), database URIs (`pat_database_uri`), API keys/Bearer tokens (`pat_api_keys`), RFC1918 private networks (`10.*`, `172.16-31.*`, `192.168.*` without masking `127.0.0.1`, `0.0.0.0`, or `8.8.8.8`), and `ENV`-style assignments (`pat_env_like` -> `AUTO_ENV_<NAME>`, filtering placeholders and existing `$${<...>}` tokens).
+3. **Starter Rules:** Built-in rules cover internal URLs (`pat_internal_urls`), database URIs (`pat_database_uri`), API keys/Bearer tokens (`pat_api_keys`), RFC1918 private networks (`10.*`, `172.16-31.*`, `192.168.*` without masking `127.0.0.1`, `0.0.0.0`, or `8.8.8.8`), and `ENV`-style assignments (`pat_env_like` -> `ENV_<NAME>`, filtering placeholders and existing `$${<...>}` tokens).
 4. **Independent Lifecycle:** Disabling or deleting a rule stops future matches without deleting already registered secrets; evicting a monitoring session never removes secrets, rules, or routes.
 
 ## 5. Persistent Vault and In-Memory Session Retention

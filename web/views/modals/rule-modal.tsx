@@ -4,6 +4,8 @@ import { useLocale } from '../../stores/locale-store.js';
 import { rulesStore, useRules } from '../../stores/rules-store.js';
 import { RulePreviewPanel } from './rule-preview-panel.js';
 
+const parseRawType = (value: string) => value.includes('$') ? (value.split('$')[0].replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'custom') : value.trim().toLowerCase() || 'custom';
+
 export const RuleModal = () => {
   const { t } = useLocale();
   const { modalOpened, editingPattern, editingBaseline, isDeletedOnServer, isChangedOnServer } = useRules();
@@ -61,7 +63,7 @@ export const RuleModal = () => {
   }, [modalOpened, editingPattern]);
 
   const triggerPreview = (pat: string, tmpl: string) => {
-    const rawType = tmpl.includes('$') ? (tmpl.split('$')[0].replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'custom') : tmpl.replace(/^AUTO_/i, '').trim().toLowerCase() || 'custom';
+    const rawType = parseRawType(tmpl);
     const label_template = tmpl.includes('$') ? tmpl : null;
     rulesStore.schedulePreview({ pattern: pat, type: rawType, label_template, anyIp: editingPattern?.id === 'pat_any_ip' });
   };
@@ -115,7 +117,7 @@ export const RuleModal = () => {
       setErrorBanner(t('ruleEditor.invalidRegexPrefix', { error: (err as Error)?.message || String(err) }));
       return;
     }
-    const rawType = template.includes('$') ? (template.split('$')[0].replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'custom') : template.replace(/^AUTO_/i, '').trim().toLowerCase() || 'custom';
+    const rawType = parseRawType(template);
     const label_template = template.includes('$') ? template : null;
     setSaving(true);
     try {

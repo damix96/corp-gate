@@ -9,6 +9,7 @@ import { VaultStore } from '../src/vault/store.js';
 import { PatternEngine } from '../src/vault/pattern-engine.js';
 import { AutoSecretStore } from '../src/vault/auto-secrets.js';
 import { AnyIpRule } from '../src/vault/any-ip-rule.js';
+import { EnvLikeRule } from '../src/vault/env-like-rule.js';
 import { LabelTemplate } from '../src/vault/label-template.js';
 import { CorpGateProxyServer } from '../src/proxy/server.js';
 import { SecretProvider } from '../src/security/secret-provider.js';
@@ -126,9 +127,9 @@ class VaultHardeningTests {
     engine.scanAndAutoDetect(sample, (match, type, prefix) => vault.registerAutoDetectedSecret(match, type, prefix));
     const masked = vault.maskOutboundText(sample);
     for (const secret of ['my_super_secret_1', 'correct_horse_battery', 'sec_ret_1', 'quoted_super_secret_1', 'single_token_secret_2', 'sk-1234567890abcdef123456']) assert.ok(!masked.includes(secret));
-    assert.match(masked, /DB_PASSWORD=\$\$\{<AUTO_ENV_DB_PASSWORD_[A-Z0-9]+>\}/);
-    assert.match(masked, /QUOTED_SECRET="\$\$\{<AUTO_ENV_QUOTED_SECRET_[A-Z0-9]+>\}"/);
-    assert.match(masked, /SINGLE_TOKEN='\$\$\{<AUTO_ENV_SINGLE_TOKEN_[A-Z0-9]+>\}'/);
+    assert.match(masked, /DB_PASSWORD=\$\$\{<ENV_DB_PASSWORD_[A-Z0-9]+>\}/);
+    assert.match(masked, /QUOTED_SECRET="\$\$\{<ENV_QUOTED_SECRET_[A-Z0-9]+>\}"/);
+    assert.match(masked, /SINGLE_TOKEN='\$\$\{<ENV_SINGLE_TOKEN_[A-Z0-9]+>\}'/);
     assert.equal((masked.match(/OPENAI_API_KEY=\$\$\{<[A-Z0-9_]+>\}/g) || []).length, 1);
     for (const line of kept) assert.ok(masked.includes(line), 'Expected unmasked: ' + line);
     assert.equal(vault.unmaskInboundText(masked), sample);
@@ -143,7 +144,7 @@ class VaultHardeningTests {
     plainEngine.scanAndAutoDetect(plainSample, (match, type, prefix) => plainVault.registerAutoDetectedSecret(match, type, prefix));
     const plainMasked = plainVault.maskOutboundText(plainSample);
     assert.equal(plainMasked.includes(jwt), false);
-    assert.match(plainMasked, /^Token is \$\$\{<AUTO_TOKEN_[A-Z0-9]+>\}/);
+    assert.match(plainMasked, /^Token is \$\$\{<TOKEN_[A-Z0-9]+>\}/);
     for (const line of codeSamples) assert.ok(plainMasked.includes(line), 'Expected code expression unmasked: ' + line);
     assert.equal(plainVault.unmaskInboundText(plainMasked), plainSample);
     plainDb.close();
@@ -158,7 +159,7 @@ class VaultHardeningTests {
       assert.equal(vault.getAutoSecrets().length, 1);
       const masked = vault.maskOutboundText(envJwt);
       assert.equal(masked.includes(jwt), false);
-      assert.match(masked, /^AUTH_TOKEN=\$\$\{<AUTO_(?:ENV_AUTH_)?TOKEN_[A-Z0-9]+>\}\nSPACED_TOKEN = \$\$\{<AUTO_(?:ENV_AUTH_)?TOKEN_[A-Z0-9]+>\}$/);
+      assert.match(masked, /^AUTH_TOKEN=\$\$\{<(?:ENV_AUTH_)?TOKEN_[A-Z0-9]+>\}\nSPACED_TOKEN = \$\$\{<(?:ENV_AUTH_)?TOKEN_[A-Z0-9]+>\}$/);
       assert.equal((masked.match(/\$\$\{/g) || []).length, 2);
       assert.equal(vault.unmaskInboundText(masked), envJwt);
       db.close();
@@ -222,9 +223,9 @@ class VaultHardeningTests {
     const sample = `Authorization: Bearer ${bearerJwt}\n${ghPat} ${awsKey} ${glPat} ${slackTok} ${googleKey} ${stripeSk} ${stripeRk}\n${corpUrl} \`${dbUri}\` (${dbUri}); 192.168.1.10:8080`;
     engine.scanAndAutoDetect(sample, (match, type, prefix) => vault.registerAutoDetectedSecret(match, type, prefix));
     const masked = vault.maskOutboundText(sample);
-    assert.ok(masked.includes('Authorization: Bearer $${<AUTO_TOKEN_'), 'Bearer prefix must stay unmasked');
-    assert.ok(masked.includes('`' + '$${<AUTO_URI_'), 'Backticks must not be swallowed into URI secret');
-    assert.ok(masked.includes('(' + '$${<AUTO_URI_'), 'Parens must not be swallowed into URI secret');
+    assert.ok(masked.includes('Authorization: Bearer $${<TOKEN_'), 'Bearer prefix must stay unmasked');
+    assert.ok(masked.includes('`' + '$${<URI_'), 'Backticks must not be swallowed into URI secret');
+    assert.ok(masked.includes('(' + '$${<URI_'), 'Parens must not be swallowed into URI secret');
     for (const secret of [bearerJwt, ghPat, awsKey, glPat, slackTok, googleKey, stripeSk, stripeRk, corpUrl, dbUri, '192.168.1.10:8080']) {
       assert.ok(!masked.includes(secret), 'Expected secret masked: ' + secret);
     }
@@ -300,13 +301,34 @@ class VaultHardeningTests {
     headlessDb.close();
   };
 
+  private testEnvLikeNoAutoMigration = (): void => {
+    const legacyDb = new VaultDatabase(':memory:');
+    legacyDb.setSetting('rule_env_like_installed', '1');
+    legacyDb.upsertPattern({ id: EnvLikeRule.id, name: 'env-like', pattern: 'CUSTOM_ENV_([A-Z]+)=(\\S+)', type: 'env', label_template: 'AUTO_ENV_$1', enabled: 0, created_at: '2025-01-01T00:00:00Z' });
+    new PatternEngine(legacyDb);
+    const migrated = legacyDb.getPatterns().find(p => p.id === EnvLikeRule.id);
+    assert.equal(migrated?.label_template, 'ENV_$1');
+    assert.equal(migrated?.enabled, 0);
+    assert.equal(migrated?.pattern, 'CUSTOM_ENV_([A-Z]+)=(\\S+)');
+    assert.equal(legacyDb.getSetting('rule_env_like_no_auto_v1', ''), '1');
+    legacyDb.close();
+
+    const customDb = new VaultDatabase(':memory:');
+    customDb.setSetting('rule_env_like_installed', '1');
+    customDb.upsertPattern({ id: EnvLikeRule.id, name: 'env-like', pattern: EnvLikeRule.pattern, type: 'env', label_template: 'CORP_ENV_$1', enabled: 1, created_at: '2025-01-01T00:00:00Z' });
+    new PatternEngine(customDb);
+    assert.equal(customDb.getPatterns().find(p => p.id === EnvLikeRule.id)?.label_template, 'CORP_ENV_$1');
+    assert.equal(customDb.getSetting('rule_env_like_no_auto_v1', ''), '1');
+    customDb.close();
+  };
+
   public run = async (): Promise<void> => {
     try {
       this.testToggleMaskEncrypted(); this.testDefaultIsSecret(); this.testAutoSecretsSqliteTtl();
       await this.testAutoSecretsProtectedStorageAndApi();
       this.testRe2jsLinearAndValidation(); this.testEnvLikeAndNoMatryoshka(); this.testJwtAndEnvOrderAndCodeExclusions(); this.testAnyIpRfc1918AndMigration();
-      this.testDefaultPatternsPrecisionAndDedup(); this.testPatternCacheAndDedupMigration();
-      console.log('PASS vault hardening: toggleSecretMask persistence, isSecret default, auto-secrets 10d TTL, auto-secrets encryption & API redaction, re2js linear/validation, ENV-like no-matryoshka, RFC1918-only IP rule, pattern precision/dedup/cache');
+      this.testDefaultPatternsPrecisionAndDedup(); this.testPatternCacheAndDedupMigration(); this.testEnvLikeNoAutoMigration();
+      console.log('PASS vault hardening: toggleSecretMask persistence, isSecret default, auto-secrets 10d TTL, auto-secrets encryption & API redaction, re2js linear/validation, ENV-like no-matryoshka, RFC1918-only IP rule, pattern precision/dedup/cache, env-like no-AUTO migration');
     } finally { rmSync(this.dir, { recursive: true, force: true }); }
   };
 }

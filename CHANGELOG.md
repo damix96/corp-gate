@@ -5,6 +5,17 @@ All notable changes to CorpGate are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-13
+
+### Changed
+- Removed the automatic `AUTO_` prefix from auto-detected labels (`IP_...`, `URL_...`, `URI_...`, `TOKEN_...`, `ENV_<NAME>_...`, and custom rules without `$`), with a safe one-time `rule_env_like_no_auto_v1` migration updating unmodified `pat_env_like` templates from `AUTO_ENV_$1` to `ENV_$1` while preserving `enabled` state and user customizations.
+
+### Fixed
+- Switched dashboard `ApiClient.getVault()`, `ApiClient.getSession()`, and `EventStreamService` to the same-origin `/api/interface/vault`, `/api/interface/sessions/:id`, and `/api/interface/events` endpoints (with `x-corpgate-display: original` and `403/404/405` fallback to legacy endpoints) so protected secrets in sessions and auto-detected values in Rules show unredacted values instead of hidden placeholders or `—`.
+- Added hover `<Tooltip>` (`token → realValue`) on `SecretTokenBadge` tokens, made the `CallSecretsPanel` substitutions bar sticky below the header, and enabled plain-click sequential cycling/scrolling to inline `[data-inline-token]` occurrences with focus/highlight and `N/M` index display while keeping `Ctrl+Click` vault navigation and inline detail disclosures intact.
+- Added `ApiClient.isAbortError()` with tagged dedupe abort reasons and increased request timeout to `20000` ms, ignoring superseded `AbortError` cancellations across `overviewStore`, `vaultStore`, `connectionsStore`, `rulesStore`, and `rulePreviewService`.
+- Coalesced SSE-triggered `overviewStore.refresh()` (`150` ms) and `vaultStore.scheduleFetch()` (`250` ms), skipped redundant `connectionsStore.fetch()` during SSE refreshes, and throttled `stream_progress` emits (`80` ms, flushing on `transaction_completed`) to eliminate request storms and UI freezes during rapid tool calls and streaming.
+
 ## [1.2.1] - 2026-12-12
 
 ### Changed

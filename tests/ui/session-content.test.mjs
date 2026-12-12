@@ -6,6 +6,7 @@ const { SessionPayload } = await tsImport('../../web/models/session-payload.ts',
 const { SessionAliases } = await tsImport('../../web/models/session-aliases.ts', import.meta.url);
 const { SessionFragments } = await tsImport('../../web/models/session-fragments.ts', import.meta.url);
 const { SessionOccurrences } = await tsImport('../../web/models/session-occurrences.ts', import.meta.url);
+const { ApiClient } = await tsImport('../../web/stores/api-client.ts', import.meta.url);
 const alias = '$${<HOST>}';
 const rep = '$${<HOST__GV_URL_1>}';
 const step = { timestamp: '', interceptedSecrets: [{ key: 'HOST', alias, realValue: 'a/b', representations: [{ alias: rep, value: 'a%2Fb', format: 'urlEncoded' }] }] };
@@ -211,4 +212,12 @@ test('occurrence traversal redacts serialized credentials but retains exact mixe
   const found = fields.find(field => field.matches.length);
   assert.equal(found.text, rep + '\r\n' + '$${<UNKNOWN>}' + ' ' + alias);
   assert.deepEqual(found.matches.map(match => found.text.slice(match.start, match.end)), [rep, '$${<UNKNOWN>}', alias]);
+});
+
+test('ApiClient.isAbortError detects abort reasons without swallowing TimeoutError', () => {
+  assert.equal(ApiClient.isAbortError(new DOMException('signal is aborted without reason', 'AbortError')), true);
+  assert.equal(ApiClient.isAbortError(Object.assign(new DOMException('Superseded', 'AbortError'), { deduped: true })), true);
+  assert.equal(ApiClient.isAbortError(new Error('signal is aborted without reason')), true);
+  assert.equal(ApiClient.isAbortError(new DOMException('The operation was timed out', 'TimeoutError')), false);
+  assert.equal(ApiClient.isAbortError(new Error('HTTP 500')), false);
 });

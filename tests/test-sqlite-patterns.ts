@@ -55,7 +55,7 @@ export class SqlitePatternsTestRunner {
         detectedKey = sec.key;
       }
     );
-    if (!detectedKey.startsWith('AUTO_')) throw new Error('Auto secret registration failed');
+    if (!/^(?:URL|URI|IP|TOKEN|ENV)_[A-Z0-9_]+$/.test(detectedKey) || detectedKey.startsWith('AUTO_')) throw new Error('Auto secret registration failed');
     const autoSecrets = this.vault.getAutoSecrets();
     if (autoSecrets.length === 0) throw new Error('Expected auto secrets to be populated');
 

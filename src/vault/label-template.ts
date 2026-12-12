@@ -23,7 +23,7 @@ export class LabelTemplate {
   public static normalize = (value: string): string => value.toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 96);
 
   public static prefix = (type: string, template?: string | null, match?: RegExpMatchArray): string => {
-    const fallback = this.normalize('AUTO_' + type);
+    const fallback = this.normalize(type) || 'SECRET';
     if (template == null) return fallback;
     const rendered = template.replace(this.tokens, (token, braced: string, short: string) => {
       if (token === '$$') return '$';

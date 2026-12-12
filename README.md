@@ -117,7 +117,7 @@ When the model replies with `curl -s $${<INTERNAL_API_URL>}/v1/orders`, CorpGate
 
 - Encodings: pre-computes raw, URL-encoded, slash-escaped, Base64 (store `user:pass` to mask `Authorization: Basic` credentials), and JSON-escaped depths 1 to 3 for byte-exact restoration. Query parameters on the upstream request URL itself (such as `?key=...` for Gemini) stay untouched so provider authentication continues to work.
 - Protocols and streaming: recursively traverses JSON payloads (including tool arguments and object keys inside tool content) and restores streamed deltas for OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, Gemini, and the Antigravity wrapper.
-- Auto-detection: linear-time `O(N)` `re2js` starter rules (ReDoS-safe) catch RFC1918 private IPs, API keys and JWTs, database URIs, internal URLs, and `ENV`-style assignments (`AUTO_ENV_<NAME>`), alongside custom user rules.
+- Auto-detection: linear-time `O(N)` `re2js` starter rules (ReDoS-safe) catch RFC1918 private IPs, API keys and JWTs, database URIs, internal URLs, and `ENV`-style assignments (`ENV_<NAME>`), alongside custom user rules.
 - Per-connection outbound proxy: configure each connection independently as `Direct`, `System proxy` (pre-filled from `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY`), or `Custom proxy`.
 
 See [docs/architecture.md](docs/architecture.md) for codec internals, `SERVICE_KEYS` handling, and data contracts.
@@ -152,7 +152,7 @@ Default settings: port `8767` (`--port` / `CORPGATE_PORT`), data directory `~/.c
 
 ## Status and support
 
-CorpGate is actively maintained at `v1.2.1` under Semantic Versioning (see [CHANGELOG.md](CHANGELOG.md)). Automated tests run in GitHub Actions across Windows, macOS, and Ubuntu on Node.js 22 and 24.
+CorpGate is actively maintained at `v1.2.2` under Semantic Versioning (see [CHANGELOG.md](CHANGELOG.md)). Automated tests run in GitHub Actions across Windows, macOS, and Ubuntu on Node.js 22 and 24.
 
 This is a solo-maintained open-source project with no formal SLA. Report bugs, request protocol fixes, or raise security concerns through [GitHub Issues](https://github.com/damix96/corp-gate/issues).
 
