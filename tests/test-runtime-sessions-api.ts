@@ -86,6 +86,8 @@ class RuntimeSessionsApiTests {
       const streamed = await post('stream', 'stream-traffic-canary');
       assert.ok(streamed.body.includes('stream-result-canary'));
       assert.ok(server.getRuntimeSessions().bySession('stream')[0].response!.body.includes('stream-result-canary'));
+      assert.ok((server.getRuntimeSessions().bySession('stream')[0].timings?.responseBytes ?? 0) > 0);
+      assert.ok(server.getTimings(5).summary.count >= 3);
       const snapshot = new Date(Date.now() + 1000).toISOString();
       const preview = await server.getApp().inject({ method: 'POST', url: '/api/pattern-preview', headers, payload: { pattern: 'traffic-canary', snapshot } });
       assert.equal(preview.statusCode, 200);

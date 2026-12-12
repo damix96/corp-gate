@@ -77,6 +77,17 @@ class RuntimeIntegrationTests {
       assert.equal(upstreamBodies.length, 1);
       assert.equal(upstreamBodies[0].includes('synthetic-after-value'), false);
       assert.equal(upstreamBodies[0].includes('$${<BASE_URL>}'), true);
+      const timingsResult = await direct.callTool({ name: 'corpgate_get_timings', arguments: { limit: 5 } });
+      assert.equal(timingsResult.isError, undefined);
+      const timingsData = timingsResult.structuredContent as { calls: Array<{ status: number; state: string; secretCount: number; timings: { maskMs: number; upstreamMs: number; unmaskMs: number; measureMs: number; totalMs: number; requestBytes: number; responseBytes: number } }>; summary: { count: number; bottleneck: string } };
+      assert.equal(timingsData.summary.count, 1);
+      assert.equal(timingsData.calls.length, 1);
+      assert.equal(timingsData.calls[0].status, 200);
+      assert.equal(timingsData.calls[0].state, 'complete');
+      assert.equal(timingsData.calls[0].secretCount, 2);
+      assert.ok(timingsData.calls[0].timings.requestBytes > 0 && timingsData.calls[0].timings.responseBytes > 0);
+      assert.ok(timingsData.calls[0].timings.totalMs >= 0 && timingsData.calls[0].timings.maskMs >= 0 && timingsData.calls[0].timings.upstreamMs >= 0 && timingsData.calls[0].timings.unmaskMs >= 0 && timingsData.calls[0].timings.measureMs >= 0);
+      assert.equal(JSON.stringify(timingsResult).includes('synthetic-after-value'), false);
       await clients[0].close();
       await clients[1].close();
       assert.equal((await launcher.status())?.instanceId, identity.instanceId);

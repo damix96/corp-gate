@@ -8,12 +8,15 @@ export interface ConnectionsSnapshot {
   routes: RouteRecord[];
   workspace: WorkspaceState;
   loading: boolean;
+  initialized: boolean;
 }
 
 export class ConnectionsStore {
   private routes: RouteRecord[] = [];
   private workspace: WorkspaceState = { visible: [], selected: '' };
   private loading = false;
+  private initialized = false;
+  private fetchVersion = 0;
   private listeners = new Set<() => void>();
   private snapshot!: ConnectionsSnapshot;
 
@@ -31,6 +34,7 @@ export class ConnectionsStore {
       routes: [...this.routes],
       workspace: { ...this.workspace, visible: [...this.workspace.visible] },
       loading: this.loading,
+      initialized: this.initialized,
     };
   };
 
@@ -55,23 +59,26 @@ export class ConnectionsStore {
   };
 
   public fetch = async (): Promise<void> => {
+    const version = ++this.fetchVersion;
     this.loading = true;
     this.emit();
     try {
       const [routes, ws] = await Promise.all([apiClient.getRoutes(), apiClient.getWorkspace()]);
+      if (version !== this.fetchVersion) return;
       this.routes = routes;
       const validVisible = ws.visible.filter(id => routes.some(r => r.id === id));
       const visible = validVisible.length > 0 ? validVisible : routes.map(r => r.id);
       const selected = visible.includes(ws.selected) ? ws.selected : (visible[0] || '');
       this.workspace = { visible, selected };
+      this.initialized = true;
     } catch (err: unknown) {
-      if (ApiClient.isAbortError(err)) return;
+      if (ApiClient.isAbortError(err) || version !== this.fetchVersion) return;
       if ((err as { status?: number })?.status !== 401) {
+        this.initialized = true;
         notifications.show({ message: localeStore.t('overview.refreshError', { error: (err as Error)?.message || String(err) }), color: 'red' });
       }
     } finally {
-      this.loading = false;
-      this.emit();
+      if (version === this.fetchVersion) { this.loading = false; this.emit(); }
     }
   };
 

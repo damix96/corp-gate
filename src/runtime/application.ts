@@ -10,6 +10,7 @@ export class RuntimeApplication {
       version: options.version,
       mcpToken: options.mcpToken,
       logger: options.logger,
+      getTimings: options.getTimings,
     }), logger);
   };
 }

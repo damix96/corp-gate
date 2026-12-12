@@ -38,7 +38,8 @@ export const ConnectionsBar = () => {
     }
   };
 
-  if (conn.routes.length === 0 && !conn.loading) {
+  if (conn.routes.length === 0) {
+    if (!conn.initialized || conn.loading) return null;
     return (
       <Card withBorder p="lg">
         <Stack align="center" gap="xs">

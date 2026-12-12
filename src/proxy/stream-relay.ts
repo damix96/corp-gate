@@ -25,6 +25,12 @@ export class StreamRelay {
     let sampleStreamChunk = '';
     let totalChunks = 0;
     let lastProgress = 0;
+    let unmaskMs = 0;
+    const runTransform = (fn: () => string): string => {
+      const start = performance.now();
+      try { return fn(); }
+      finally { unmaskMs += performance.now() - start; }
+    };
     const write = async (text: string): Promise<void> => {
       signal?.throwIfAborted();
       if (!text) return;
@@ -55,14 +61,14 @@ export class StreamRelay {
       if (upstream.body) {
         for await (const chunk of upstream.body as unknown as AsyncIterable<Uint8Array>) {
           signal?.throwIfAborted();
-          await write(transformer.push(decoder.decode(chunk, { stream: true })));
+          await write(runTransform(() => transformer.push(decoder.decode(chunk, { stream: true }))));
         }
       }
       signal?.throwIfAborted();
-      await write(transformer.push(decoder.decode()) + transformer.flush());
+      await write(runTransform(() => transformer.push(decoder.decode()) + transformer.flush()));
     } catch (error: any) {
       evidence?.finish('interrupted');
-      if (!signal?.aborted) try { await write(transformer.flush(false)); } catch {}
+      if (!signal?.aborted) try { await write(runTransform(() => transformer.flush(false))); } catch {}
       context.status = reply.raw.destroyed ? 499 : 502;
       const message = 'Stream interrupted: ' + String(error?.message || error);
       const errorEvent = 'event: error\ndata: ' + JSON.stringify({ type: 'error', error: { type: 'upstream_error', message } }) + '\n\n';
@@ -76,6 +82,6 @@ export class StreamRelay {
     }
     context.body = accumulatedText;
     evidence?.finish(context.status >= 400 ? 'interrupted' : 'complete');
-    return { accumulatedText, sampleStreamChunk, totalChunks };
+    return { accumulatedText, sampleStreamChunk, totalChunks, unmaskMs };
   };
 }

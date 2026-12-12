@@ -9,9 +9,10 @@ import { RuntimeCredentials } from './credentials.js';
 import { RuntimeListener } from './listener.js';
 import { RuntimeDeadline, RuntimeDrainTimeout } from './deadline.js';
 import { RuntimeLogger } from './logger.js';
+import { TimingsProvider } from '../mcp/timings-tools.js';
 
 export interface RuntimeEndpoint { register: () => void; close: () => Promise<void> }
-export type RuntimeEndpointFactory = (app: FastifyInstance, vault: VaultStore, options: { host: string; port: number; mcpToken: string; version: string; logger: RuntimeLogger }) => RuntimeEndpoint;
+export type RuntimeEndpointFactory = (app: FastifyInstance, vault: VaultStore, options: { host: string; port: number; mcpToken: string; version: string; logger: RuntimeLogger; getTimings?: TimingsProvider }) => RuntimeEndpoint;
 
 export class CorpGateRuntime {
   private identity: RuntimeIdentity;
@@ -50,7 +51,7 @@ export class CorpGateRuntime {
     this.database = new VaultDatabase(this.settings.databasePath);
     this.vault = new VaultStore(this.database);
     this.proxy = new CorpGateProxyServer(this.vault, { host: this.settings.host, port: this.settings.port, adminToken }, undefined, undefined, this.logger);
-    this.endpoint = this.endpointFactory(this.proxy.getApp(), this.vault, { host: this.settings.host, port: this.settings.port, mcpToken, version: this.settings.version, logger: this.logger });
+    this.endpoint = this.endpointFactory(this.proxy.getApp(), this.vault, { host: this.settings.host, port: this.settings.port, mcpToken, version: this.settings.version, logger: this.logger, getTimings: { getTimings: limit => this.proxy!.getTimings(limit) } });
     this.endpoint.register();
     await this.proxy.getApp().ready();
     if (this.stopRequested) throw new Error('Runtime startup was cancelled');

@@ -84,6 +84,56 @@ class CatalogProjectionTests {
     assert.equal((await this.call()).isError, undefined);
   };
 
+  private timings = async (): Promise<void> => {
+    let scenario: 'empty' | 'upstream' | 'corpgate' | 'balanced' | 'fail' = 'empty';
+    const server = new VaultCatalogServer(this.provider, '0.1.0-test', undefined, undefined, {
+      getTimings: (limit = 10) => {
+        if (scenario === 'fail') throw new Error(this.secret);
+        if (scenario === 'empty') return { calls: [], summary: { count: 0, avgMaskMs: 0, maxMaskMs: 0, avgUpstreamMs: 0, avgTotalMs: 0, bottleneck: 'none' as const } };
+        const row = scenario === 'upstream'
+          ? { maskMs: 2.1, upstreamMs: 850.5, unmaskMs: 1.4, measureMs: 0.5, totalMs: 854.5, requestBytes: 128, responseBytes: 256 }
+          : scenario === 'corpgate'
+            ? { maskMs: 42.0, upstreamMs: 5.0, unmaskMs: 12.0, measureMs: 6.0, totalMs: 65.0, requestBytes: 128, responseBytes: 256 }
+            : { maskMs: 5.0, upstreamMs: 10.0, unmaskMs: 3.0, measureMs: 2.0, totalMs: 20.0, requestBytes: 128, responseBytes: 256 };
+        const bottleneck = scenario === 'upstream' ? 'upstream' as const : scenario === 'corpgate' ? 'corpgate' as const : 'balanced' as const;
+        return {
+          calls: [{ sessionId: 'sess-1', client: 'Claude Code', status: 200, state: 'complete' as const, timestamp: '2026-12-12T00:00:00.000Z', secretCount: 2, timings: row, leakedSecret: this.secret, prompt: this.secret } as any].slice(0, limit),
+          summary: { count: 1, avgMaskMs: row.maskMs, maxMaskMs: row.maskMs, avgUpstreamMs: row.upstreamMs, avgTotalMs: row.totalMs, bottleneck },
+        };
+      },
+    });
+    const client = new Client({ name: 'timings-test', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const listed = await client.listTools();
+      assert.deepEqual(listed.tools.map(t => t.name), ['corpgate_list_variables', 'corpgate_get_timings']);
+      const timingTool = listed.tools.find(t => t.name === 'corpgate_get_timings')!;
+      assert.deepEqual(timingTool.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+      assert.deepEqual((await client.callTool({ name: 'corpgate_get_timings' })).structuredContent, { calls: [], summary: { count: 0, avgMaskMs: 0, maxMaskMs: 0, avgUpstreamMs: 0, avgTotalMs: 0, bottleneck: 'none' } });
+      scenario = 'upstream';
+      const upstreamRes = await client.callTool({ name: 'corpgate_get_timings', arguments: { limit: 5 } });
+      assert.equal(upstreamRes.isError, undefined);
+      assert.equal((upstreamRes.structuredContent as { summary: { bottleneck: string } }).summary.bottleneck, 'upstream');
+      assert.equal(JSON.stringify(upstreamRes).includes(this.secret), false);
+      assert.equal(JSON.stringify(upstreamRes).includes('leakedSecret'), false);
+      scenario = 'corpgate';
+      assert.equal(((await client.callTool({ name: 'corpgate_get_timings', arguments: { limit: 1 } })).structuredContent as { summary: { bottleneck: string } }).summary.bottleneck, 'corpgate');
+      scenario = 'balanced';
+      assert.equal(((await client.callTool({ name: 'corpgate_get_timings', arguments: { limit: 1 } })).structuredContent as { summary: { bottleneck: string } }).summary.bottleneck, 'balanced');
+      assert.equal((await client.callTool({ name: 'corpgate_get_timings', arguments: { limit: 0 } })).isError, true);
+      assert.equal((await client.callTool({ name: 'corpgate_get_timings', arguments: { limit: 51 } })).isError, true);
+      scenario = 'fail';
+      const errRes = await client.callTool({ name: 'corpgate_get_timings', arguments: {} });
+      assert.equal(errRes.isError, true);
+      assert.equal(JSON.stringify(errRes).includes(this.secret), false);
+    } finally {
+      await client.close();
+      await server.mcp.close();
+    }
+  };
+
   public run = async (): Promise<void> => {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     try {
@@ -92,7 +142,8 @@ class CatalogProjectionTests {
       await this.metadata();
       await this.projection();
       await this.failures();
-      console.log('MCP catalog metadata, projection and failure tests passed');
+      await this.timings();
+      console.log('MCP catalog metadata, projection, timings and failure tests passed');
     } finally {
       await this.client.close();
       await this.server.mcp.close();

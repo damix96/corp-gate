@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { VaultCatalogProvider } from './catalog-schema.js';
 import { VaultCatalogServer } from './catalog-server.js';
 import { McpSecretInput } from './secret-input-tools.js';
+import { TimingsProvider } from './timings-tools.js';
 import { RuntimeLogger } from '../runtime/logger.js';
 
 export class McpHttpRequest {
@@ -12,8 +13,8 @@ export class McpHttpRequest {
   private complete: () => void = () => {};
   public readonly done = new Promise<void>(resolve => { this.complete = resolve; });
 
-  constructor(vault: VaultCatalogProvider, version: string, private reply: FastifyReply, private released: () => void, input?: McpSecretInput, private logger?: RuntimeLogger) {
-    this.server = new VaultCatalogServer(vault, version, input, logger);
+  constructor(vault: VaultCatalogProvider, version: string, private reply: FastifyReply, private released: () => void, input?: McpSecretInput, private logger?: RuntimeLogger, timings?: TimingsProvider) {
+    this.server = new VaultCatalogServer(vault, version, input, logger, timings);
   }
 
   public close = (): Promise<void> => {

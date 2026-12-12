@@ -4,12 +4,13 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { catalogInputShape, catalogSchema, catalogSourceSchema, VaultCatalogProvider } from './catalog-schema.js';
 import { VAULT_CATALOG_DESCRIPTION, VAULT_MCP_INSTRUCTIONS } from './instructions.js';
 import { McpSecretInput, SecretInputTools } from './secret-input-tools.js';
+import { TimingsProvider, TimingsTools } from './timings-tools.js';
 import { RuntimeLogger } from '../runtime/logger.js';
 
 export class VaultCatalogServer {
   public readonly mcp: McpServer;
 
-  constructor(private vault: VaultCatalogProvider, version: string, input?: McpSecretInput, private logger?: RuntimeLogger) {
+  constructor(private vault: VaultCatalogProvider, version: string, input?: McpSecretInput, private logger?: RuntimeLogger, timings?: TimingsProvider) {
     this.mcp = new McpServer({ name: 'corpgate', version }, { instructions: VAULT_MCP_INSTRUCTIONS });
     this.mcp.registerTool('corpgate_list_variables', {
       title: 'List CorpGate variables',
@@ -18,6 +19,7 @@ export class VaultCatalogServer {
       outputSchema: catalogSchema.shape,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     }, this.listVariables);
+    if (timings) new TimingsTools(this.mcp, timings, this.logger).register();
     if (input) new SecretInputTools(this.mcp, input).register();
   }
 

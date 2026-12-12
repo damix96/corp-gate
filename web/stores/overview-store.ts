@@ -44,6 +44,8 @@ export class OverviewStore {
   private exchangeSide: 'masked' | 'original' = 'masked';
   private error: string | null = null;
   private loading = false;
+  private initializing = false;
+  private seenDisconnect = false;
   private sessionPreviews: Record<string, string> = {};
   private listeners = new Set<() => void>();
   private snapshot!: OverviewSnapshot;
@@ -55,13 +57,15 @@ export class OverviewStore {
     this.updateSnapshot();
     eventStream.onStatus(connected => {
       this.live = connected;
-      if (!connected) { this.clearStreamTimer(); this.currentStream = null; this.streamText = ''; } else this.refresh(true);
+      if (!connected) { this.seenDisconnect = true; this.clearStreamTimer(); this.currentStream = null; this.streamText = ''; }
+      else if (this.seenDisconnect && !this.initializing) { this.seenDisconnect = false; this.refresh(true); }
       this.emit();
     });
     eventStream.onEvent(this.handleEvent);
     eventStream.connect();
-    authStore.onUnlock(() => { void this.init(); });
+    authStore.onUnlock(() => { if (!this.initializing) void this.init(); });
     navigationStore.onTabChange(tab => { if (tab === 'overview') this.refresh(true); });
+    if (typeof window !== 'undefined') void this.init();
   }
 
   private clearStreamTimer = (): void => { if (this.streamEmitTimer) { clearTimeout(this.streamEmitTimer); this.streamEmitTimer = null; } };
@@ -127,18 +131,18 @@ export class OverviewStore {
   };
 
   public init = async (): Promise<void> => {
+    this.initializing = true;
     this.loading = true;
     this.emit();
     try {
-      await connectionsStore.fetch();
-      const sessions = await apiClient.getSessions();
+      const [, sessions] = await Promise.all([connectionsStore.fetch(), apiClient.getSessions()]);
       this.sessions = sessions;
       const filtered = this.getFilteredSessions();
       if (filtered.length > 0 && !this.selectedSession) await this.selectSession(filtered[0].id);
       this.error = null;
     } catch (err: unknown) {
       if (!ApiClient.isAbortError(err)) this.error = (err as Error)?.message || String(err);
-    } finally { this.loading = false; this.emit(); }
+    } finally { this.initializing = false; this.loading = false; this.emit(); }
   };
 
   public refresh = async (withConnections = false): Promise<void> => {

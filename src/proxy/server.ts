@@ -32,18 +32,12 @@ import { VaultSecretInputStorage } from '../secret-input/storage.js';
 import { SecretInputBrowser } from '../secret-input/browser-launcher.js';
 import { ProtectedEvents } from '../secret-input/protected-events.js';
 import { RuntimeSettings } from '../runtime/settings.js'; import { RuntimeLogger } from '../runtime/logger.js';
+import { TransactionTimer } from './transaction-timer.js'; import { TimingsTools } from '../mcp/timings-tools.js';
 
 const localPublic = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../public');
 const publicPath = existsSync(localPublic) ? localPublic : path.join(RuntimeSettings.findPackageRoot(), 'public');
 
-export interface LastCallInfo {
-  direction: 'outbound' | 'inbound';
-  client: string;
-  timestamp: string;
-  rawUrl: string;
-  alias: string;
-  key: string;
-}
+export interface LastCallInfo { direction: 'outbound' | 'inbound'; client: string; timestamp: string; rawUrl: string; alias: string; key: string; }
 
 export class CorpGateProxyServer {
   private app: FastifyInstance;
@@ -75,16 +69,7 @@ export class CorpGateProxyServer {
     this.app.register(cors, { delegator: this.adminAccess.cors });
     this.app.register(fastifyStatic, { root: publicPath, prefix: '/', wildcard: false, index: false });
     new SecretInputPages(this.app, inputManager, inputAccess).register();
-    this.dashboardApi = new DashboardApi(
-      this.app, this.vault, this.patternEngine, this.hookManager, this.eventBroadcaster,
-      () => this.startTime, this.getLastCall, this.getLastTransactionContext,
-      this.getTransactionHistory, this.getTransactionById,
-      record => this.recordTransaction(record),
-      (direction, client, secret) => this.recordInterception(direction, client, secret),
-      () => this.getUpstreamSettings(),
-      (s: { chatBase?: string; anthropicBase?: string }) => this.setUpstreamSettings(s), this.config.demoMode,
-      this.clearTransactionHistory, this.config, this.runtime, this.adminAccess.hasSession, this.adminAccess.hasBearerToken
-    );
+    this.dashboardApi = new DashboardApi(this.app, this.vault, this.patternEngine, this.hookManager, this.eventBroadcaster, () => this.startTime, this.getLastCall, this.getLastTransactionContext, this.getTransactionHistory, this.getTransactionById, record => this.recordTransaction(record), (direction, client, secret) => this.recordInterception(direction, client, secret), () => this.getUpstreamSettings(), (s: { chatBase?: string; anthropicBase?: string }) => this.setUpstreamSettings(s), this.config.demoMode, this.clearTransactionHistory, this.config, this.runtime, this.adminAccess.hasSession, this.adminAccess.hasBearerToken);
     this.dashboardApi.registerRoutes();
     this.app.route({ method: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD'], url: '/*', handler: this.handleUniversalProxy });
   }
@@ -97,6 +82,7 @@ export class CorpGateProxyServer {
   public getHookManager = (): HookManager => this.hookManager;
   public getEventBroadcaster = (): EventBroadcaster => this.eventBroadcaster;
   public getRuntimeSessions = (): RuntimeSessions => this.runtime;
+  public getTimings = (limit = 10) => TimingsTools.summarize(this.runtime.records(), limit);
   public getLastCall = (): LastCallInfo | null => {
     const record = this.getLastTransactionContext();
     const secret = record?.interceptedSecrets.at(-1);
@@ -146,11 +132,11 @@ export class CorpGateProxyServer {
     signal.throwIfAborted();
     const pathname = req.url.split('?')[0];
     if (pathname.startsWith('/api/')) { reply.status(404).send({ error: 'Unknown API endpoint' }); return; }
-    const startPerf = performance.now();
     const staticCandidate = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
     if (req.method === 'GET' && !staticCandidate.includes('..') && existsSync(path.join(publicPath, staticCandidate))) {
       return reply.sendFile(staticCandidate);
     }
+    const timer = new TransactionTimer();
     const routePrefixes = [...this.vault.getDatabase().getAllRoutes().map(route => route.prefix), 'zen'];
     if (!routePrefixes.some(prefix => pathname === '/' + prefix || pathname.startsWith('/' + prefix + '/'))) {
       reply.status(404).send({ error: 'Route not configured in CorpGate' });
@@ -169,11 +155,11 @@ export class CorpGateProxyServer {
     const call = this.runtime.begin({ id: txId, sessionId, timestamp: started, request: { method: req.method, url: incomingUrl, headers: req.headers as Record<string, string>, body: req.body, client: clientName }, interceptedSecrets: [], responseChanges: responseEvidence.snapshot() }, responseProjection);
     const retain = call.current;
     let lastRecord: TransactionRecord | undefined;
-    const record = (transaction: TransactionRecord): void => {
-      lastRecord = { ...transaction, responseChanges: responseEvidence.snapshot(), timestamp: started, request: { ...transaction.request, url: incomingUrl } };
-      call.update(lastRecord);
+    const record = (transaction: TransactionRecord, responseBytes?: number): void => {
+      const timings = responseBytes !== undefined ? timer.snapshot(Buffer.byteLength(maskedBody || '', 'utf8'), responseBytes) : undefined;
+      lastRecord = { ...transaction, ...(timings ? { timings } : {}), responseChanges: responseEvidence.snapshot(), timestamp: started, request: { ...transaction.request, url: incomingUrl } };
+      timer.trackMeasure(() => call.update(lastRecord!));
     };
-
 
     const headers: Record<string, string> = {};
     for (const [key, val] of Object.entries(req.headers)) {
@@ -181,7 +167,7 @@ export class CorpGateProxyServer {
       if (lower !== 'host' && lower !== 'content-length' && val !== undefined) headers[key] = Array.isArray(val) ? val[0] : val;
     }
 
-    let reqCtx: RequestContext = { method: req.method, url: req.url, headers, body: req.body, client: clientName }; let maskedBody: string | undefined = undefined;
+    let reqCtx: RequestContext = { method: req.method, url: req.url, headers, body: req.body, client: clientName }; let maskedBody: string | undefined = undefined; let upstreamStart = 0;
     try {
     reqCtx = await this.hookManager.runBeforeOutboundRequest(reqCtx);
     signal.throwIfAborted();
@@ -190,17 +176,20 @@ export class CorpGateProxyServer {
     responseEvidence = new ResponseChangeEvidence(inbound.getInboundReplacements(), inbound.diagnostics.project); responseProjection.bind(inbound.diagnostics, responseEvidence);
 
     if (reqCtx.body !== undefined && reqCtx.body !== null) {
-      const mapped = this.payloadCodec.request(reqCtx.body, reqCtx.url, text => {
-        const remaining = this.vault.maskManualText(text).replace(/\$\$\{<[A-Z0-9_]+>\}/g, ' ');
-        this.patternEngine.scanAndAutoDetect(remaining, (match, type, prefix) => this.vault.registerAutoDetectedSecret(match, type, prefix));
-        if (retain()) this.checkAndRecord(text, clientName, interceptedSecrets, 'outbound');
-        return this.vault.maskOutboundText(text);
-      });
-      maskedBody = typeof mapped === 'string' ? mapped : JSON.stringify(mapped);
-      inbound = this.vault.snapshot();
-      responseEvidence = new ResponseChangeEvidence(inbound.getInboundReplacements(), inbound.diagnostics.project); responseProjection.bind(inbound.diagnostics, responseEvidence);
-      maskedBody = await this.hookManager.runAfterOutboundMask(maskedBody, reqCtx);
-      signal.throwIfAborted();
+      const maskStart = performance.now();
+      try {
+        const mapped = this.payloadCodec.request(reqCtx.body, reqCtx.url, text => {
+          const remaining = this.vault.maskManualText(text).replace(/\$\$\{<[A-Z0-9_]+>\}/g, ' ');
+          this.patternEngine.scanAndAutoDetect(remaining, (match, type, prefix) => this.vault.registerAutoDetectedSecret(match, type, prefix));
+          if (retain()) this.checkAndRecord(text, clientName, interceptedSecrets, 'outbound');
+          return this.vault.maskOutboundText(text);
+        });
+        maskedBody = typeof mapped === 'string' ? mapped : JSON.stringify(mapped);
+        inbound = this.vault.snapshot();
+        responseEvidence = new ResponseChangeEvidence(inbound.getInboundReplacements(), inbound.diagnostics.project); responseProjection.bind(inbound.diagnostics, responseEvidence);
+        maskedBody = await this.hookManager.runAfterOutboundMask(maskedBody, reqCtx);
+        signal.throwIfAborted();
+      } finally { timer.markMask(maskStart); }
     }
 
     if (maskedBody !== undefined && !reqCtx.headers['content-type']) reqCtx.headers['content-type'] = 'application/json';
@@ -216,12 +205,15 @@ export class CorpGateProxyServer {
     const hasBody = reqCtx.method !== 'GET' && reqCtx.method !== 'HEAD' && maskedBody !== undefined;
 
     let upstreamRes: Response;
+    upstreamStart = performance.now();
     try {
       upstreamRes = await this.upstreamClient.fetch(targetUrl, { method: reqCtx.method, headers: reqCtx.headers, body: hasBody ? maskedBody : undefined, signal, proxy });
     } catch (err: any) {
+      timer.markUpstream(upstreamStart);
       responseEvidence.finish('not-processed');
-      const errCtx: ResponseContext = { status: reply.raw.destroyed ? 499 : 502, headers: {}, body: String(err?.message || err), isStream: false, client: clientName };
-      record({ id: txId, sessionId, targetProvider, targetUrl, request: { ...reqCtx, targetUrl }, response: errCtx, interceptedSecrets, timestamp: new Date().toISOString(), latencyMs: Math.round(performance.now() - startPerf), maskedPrompt: maskedBody });
+      const errText = String(err?.message || err);
+      const errCtx: ResponseContext = { status: reply.raw.destroyed ? 499 : 502, headers: {}, body: errText, isStream: false, client: clientName };
+      record({ id: txId, sessionId, targetProvider, targetUrl, request: { ...reqCtx, targetUrl }, response: errCtx, interceptedSecrets, timestamp: new Date().toISOString(), latencyMs: timer.elapsedMs(), maskedPrompt: maskedBody }, Buffer.byteLength(errText, 'utf8'));
       reply.status(502).send({ error: 'Gateway upstream connection failed', details: String(err) });
       return;
     }
@@ -229,36 +221,38 @@ export class CorpGateProxyServer {
     if (!upstreamRes.ok) {
       responseEvidence.finish('not-processed');
       const errText = await upstreamRes.text();
-      const errHeaders: Record<string, string> = {};
-      upstreamRes.headers.forEach((val, key) => { errHeaders[key] = val; });
+      timer.markUpstream(upstreamStart);
+      const errHeaders: Record<string, string> = {}; upstreamRes.headers.forEach((val, key) => { errHeaders[key] = val; });
       const errCtx: ResponseContext = { status: upstreamRes.status, headers: errHeaders, body: errText, isStream: false, client: clientName };
-      record({ id: txId, sessionId, targetProvider, targetUrl, request: { ...reqCtx, targetUrl }, response: errCtx, interceptedSecrets, timestamp: new Date().toISOString(), latencyMs: Math.round(performance.now() - startPerf), maskedPrompt: maskedBody });
+      record({ id: txId, sessionId, targetProvider, targetUrl, request: { ...reqCtx, targetUrl }, response: errCtx, interceptedSecrets, timestamp: new Date().toISOString(), latencyMs: timer.elapsedMs(), maskedPrompt: maskedBody }, Buffer.byteLength(errText, 'utf8'));
       ResponseHeaders.apply(upstreamRes.headers, reply);
       if (!reply.hasHeader('content-type')) reply.header('content-type', 'application/json');
       reply.status(upstreamRes.status).send(errText);
       return;
     }
 
-    const contentType = upstreamRes.headers.get('content-type') || '';
-    const isSse = contentType.includes('text/event-stream');
-    const resHeaders: Record<string, string> = {};
-    upstreamRes.headers.forEach((val, key) => { resHeaders[key] = val; });
+    const contentType = upstreamRes.headers.get('content-type') || ''; const isSse = contentType.includes('text/event-stream');
+    const resHeaders: Record<string, string> = {}; upstreamRes.headers.forEach((val, key) => { resHeaders[key] = val; });
     const resCtx: ResponseContext = { status: upstreamRes.status, headers: resHeaders, body: undefined, isStream: isSse, client: clientName };
 
     if (isSse) {
       const relay = new StreamRelay(inbound, this.hookManager, this.eventBroadcaster, this.config.maxBufferWindowChars);
-      const { accumulatedText, sampleStreamChunk, totalChunks } = await relay.run(upstreamRes, reply, resCtx, { txId, sessionId, client: clientName }, text => { if (retain()) this.checkAndRecord(text, clientName, interceptedSecrets, 'inbound'); }, (body, sampleStreamChunk) => {
+      const { accumulatedText, sampleStreamChunk, totalChunks, unmaskMs } = await relay.run(upstreamRes, reply, resCtx, { txId, sessionId, client: clientName }, text => { if (retain()) this.checkAndRecord(text, clientName, interceptedSecrets, 'inbound'); }, (body, sampleStreamChunk) => {
         if (!retain()) return false;
         record({ id: txId, sessionId, timestamp: started, targetProvider, targetUrl, request: { ...reqCtx, targetUrl }, response: { ...resCtx, body }, maskedPrompt: maskedBody, interceptedSecrets, sampleStreamChunk });
         return true;
       }, signal, responseEvidence, responseProjection.preview);
-      record({ id: txId, sessionId, targetProvider, targetUrl, request: { ...reqCtx, targetUrl }, response: resCtx, sampleStreamChunk, sampleStreamChunkIndex: 0, interceptedSecrets, timestamp: new Date().toISOString(), latencyMs: Math.round(performance.now() - startPerf), maskedPrompt: maskedBody });
+      timer.addUnmask(unmaskMs);
+      timer.setUpstream(performance.now() - upstreamStart - unmaskMs);
+      record({ id: txId, sessionId, targetProvider, targetUrl, request: { ...reqCtx, targetUrl }, response: resCtx, sampleStreamChunk, sampleStreamChunkIndex: 0, interceptedSecrets, timestamp: new Date().toISOString(), latencyMs: timer.elapsedMs(), maskedPrompt: maskedBody }, Buffer.byteLength(accumulatedText, 'utf8'));
       signal.throwIfAborted();
       await this.hookManager.runAfterStream({ totalChunks, accumulatedText, client: clientName });
       return;
     }
 
     const responseText = await upstreamRes.text();
+    timer.markUpstream(upstreamStart);
+    const unmaskStart = performance.now();
     const processedRaw = await this.hookManager.runBeforeInboundResponse(responseText, resCtx);
     signal.throwIfAborted();
     const unmask = (text: string, source?: 'tool-arguments'): string => {
@@ -271,24 +265,20 @@ export class CorpGateProxyServer {
     const finalResponse = await this.hookManager.runAfterInboundUnmask(unmaskedResponse, resCtx);
     if (finalResponse !== unmaskedResponse) responseEvidence.hookChanged();
     signal.throwIfAborted();
+    timer.markUnmask(unmaskStart);
     responseEvidence.finish('complete');
 
     ResponseHeaders.apply(upstreamRes.headers, reply);
-    try {
-      const parsedJson = JSON.parse(finalResponse);
-      resCtx.body = parsedJson;
-      reply.status(upstreamRes.status).send(parsedJson);
-    } catch {
-      resCtx.body = finalResponse;
-      if (!reply.hasHeader('content-type')) reply.header('content-type', contentType || 'text/plain');
-      reply.status(upstreamRes.status).send(finalResponse);
-    }
+    try { const parsedJson = JSON.parse(finalResponse); resCtx.body = parsedJson; reply.status(upstreamRes.status).send(parsedJson); }
+    catch { resCtx.body = finalResponse; if (!reply.hasHeader('content-type')) reply.header('content-type', contentType || 'text/plain'); reply.status(upstreamRes.status).send(finalResponse); }
 
-    record({ id: txId, sessionId, targetProvider, targetUrl, request: { ...reqCtx, targetUrl }, response: resCtx, interceptedSecrets, timestamp: new Date().toISOString(), latencyMs: Math.round(performance.now() - startPerf), maskedPrompt: maskedBody });
+    record({ id: txId, sessionId, targetProvider, targetUrl, request: { ...reqCtx, targetUrl }, response: resCtx, interceptedSecrets, timestamp: new Date().toISOString(), latencyMs: timer.elapsedMs(), maskedPrompt: maskedBody }, Buffer.byteLength(finalResponse, 'utf8'));
     } catch (error) {
+      if (upstreamStart > 0 && !timer.hasUpstream()) timer.markUpstream(upstreamStart);
       const status = Number((error as { statusCode?: number }).statusCode) || 500;
       responseEvidence.finish('interrupted');
-      record({ id: txId, sessionId, timestamp: started, request: reqCtx, maskedPrompt: maskedBody, interceptedSecrets, response: { status: reply.raw.destroyed ? 499 : status, headers: {}, body: { error: status === 404 ? (error as Error).message : 'Gateway request failed' }, isStream: false, client: clientName }, latencyMs: Math.round(performance.now() - startPerf) });
+      const errBody = { error: status === 404 ? (error as Error).message : 'Gateway request failed' };
+      record({ id: txId, sessionId, timestamp: started, request: reqCtx, maskedPrompt: maskedBody, interceptedSecrets, response: { status: reply.raw.destroyed ? 499 : status, headers: {}, body: errBody, isStream: false, client: clientName }, latencyMs: timer.elapsedMs() }, Buffer.byteLength(JSON.stringify(errBody), 'utf8'));
       if (status === 404 && !reply.sent) { reply.status(404).send({ error: (error as Error).message }); return; }
       throw error;
     } finally {

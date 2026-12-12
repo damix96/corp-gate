@@ -152,7 +152,7 @@ Default settings: port `8767` (`--port` / `CORPGATE_PORT`), data directory `~/.c
 
 ## Status and support
 
-CorpGate is actively maintained at `v1.2.2` under Semantic Versioning (see [CHANGELOG.md](CHANGELOG.md)). Automated tests run in GitHub Actions across Windows, macOS, and Ubuntu on Node.js 22 and 24.
+CorpGate is actively maintained at `v1.2.3` under Semantic Versioning (see [CHANGELOG.md](CHANGELOG.md)). Automated tests run in GitHub Actions across Windows, macOS, and Ubuntu on Node.js 22 and 24.
 
 This is a solo-maintained open-source project with no formal SLA. Report bugs, request protocol fixes, or raise security concerns through [GitHub Issues](https://github.com/damix96/corp-gate/issues).
 

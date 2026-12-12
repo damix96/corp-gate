@@ -3,6 +3,7 @@ import { McpAccessPolicy } from './access-policy.js';
 import { VaultCatalogProvider } from './catalog-schema.js';
 import { McpHttpRequest } from './http-request.js';
 import { SecretInputManager } from '../secret-input/manager.js';
+import { TimingsProvider } from './timings-tools.js';
 import { RuntimeLogger } from '../runtime/logger.js';
 
 export interface VaultMcpEndpointOptions {
@@ -10,6 +11,7 @@ export interface VaultMcpEndpointOptions {
   mcpToken: string;
   input?: SecretInputManager;
   logger?: RuntimeLogger;
+  getTimings?: TimingsProvider;
 }
 
 export class VaultMcpEndpoint {
@@ -64,7 +66,7 @@ export class VaultMcpEndpoint {
     const manager = this.options.input ?? (this.app.hasDecorator('secretInput') ? this.app.getDecorator<SecretInputManager>('secretInput') : undefined);
     const logger = this.options.logger ?? (this.app.hasDecorator('runtimeLogger') ? this.app.getDecorator<RuntimeLogger | undefined>('runtimeLogger') : undefined);
     const input = manager ? { manager, origin: 'http://' + request.headers.host, logger } : undefined;
-    const connection = new McpHttpRequest(this.vault, this.options.version, reply, () => this.active.delete(connection), input, logger);
+    const connection = new McpHttpRequest(this.vault, this.options.version, reply, () => this.active.delete(connection), input, logger, this.options.getTimings);
     this.active.add(connection);
     await connection.handle(request);
   };

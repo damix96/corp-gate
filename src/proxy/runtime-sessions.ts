@@ -50,8 +50,15 @@ export class RuntimeSessions {
   private measure = (session: RuntimeSession, projectionBytes = this.overhead(session)): void => {
     this.bytes -= session.bytes;
     session.projectionBytes = projectionBytes;
-    if (JSON.stringify(session.original) === JSON.stringify(session.record)) session.original = session.record;
-    session.bytes = Buffer.byteLength(JSON.stringify({ id: session.id, firstSeen: session.firstSeen, lastSeen: session.lastSeen, activeCalls: session.activeCalls, record: session.record, ...(session.original !== session.record ? { original: session.original } : {}) }), 'utf8') + projectionBytes;
+    const recJson = JSON.stringify(session.record);
+    const metaBytes = Buffer.byteLength(JSON.stringify({ id: session.id, firstSeen: session.firstSeen, lastSeen: session.lastSeen, activeCalls: session.activeCalls }), 'utf8');
+    let extraBytes = 10;
+    if (session.original !== session.record) {
+      const origJson = JSON.stringify(session.original);
+      if (origJson === recJson) session.original = session.record;
+      else extraBytes += 12 + Buffer.byteLength(origJson, 'utf8');
+    }
+    session.bytes = metaBytes + Buffer.byteLength(recJson, 'utf8') + extraBytes + projectionBytes;
     this.bytes += session.bytes;
     this.revision++;
   };

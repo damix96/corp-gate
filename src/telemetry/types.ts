@@ -21,11 +21,22 @@ export interface TransactionContext {
   responseChanges?: ResponseChanges;
 }
 
+export interface TransactionTimings {
+  maskMs: number;
+  upstreamMs: number;
+  unmaskMs: number;
+  measureMs: number;
+  totalMs: number;
+  requestBytes: number;
+  responseBytes: number;
+}
+
 export interface TransactionRecord extends TransactionContext {
   id: string;
   sessionId?: string;
   state?: 'active' | 'complete';
   latencyMs?: number;
+  timings?: TransactionTimings;
   targetProvider?: string;
   targetUrl?: string;
 }
